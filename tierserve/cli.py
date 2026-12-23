@@ -1,4 +1,4 @@
-"""Command line: tierserve inspect | memory | profile | bench | report | experts | calibrate | plan"""
+"""Command line: tierserve inspect | memory | profile | bench | report | experts | calibrate | plan | check | quality"""
 
 import argparse
 import json
@@ -53,12 +53,37 @@ def show_profile(args) -> None:
 
 def bench(args) -> None:
     from tierserve.bench.runner import load_suite, run_suite
+
+    logs = Path(os.environ["TIERSERVE_DATA"]) / "logs"
+    run_suite(load_suite(args.suite), _engine(args.engine), args.results, logs, args.retry_failed, say=lambda text: print(text, flush=True))
+    report(args)
+
+
+def quality(args) -> None:
+    from tierserve.bench.runner import load_suite, run_quality
+
+    found = run_quality(load_suite(args.suite), args.run_name, _engine(args.engine), args.questions, Path(os.environ["TIERSERVE_DATA"]) / "logs")
+    Path(args.out).write_text(json.dumps(found, indent=1), encoding="utf-8")
+    print(f"{found['right']} of {found['questions']} right", {kind: f"{share:.0%}" for kind, share in found["by_kind"].items()})
+
+
+def check(args) -> None:
+    from tierserve.bench.report import load
+    from tierserve.checks import check_prediction
+
+    found = check_prediction(json.loads(Path(args.prediction).read_text(encoding="utf-8")), load(args.results))
+    if not found:
+        raise ValueError("none of the predicted configurations has been measured yet")
+    for row in found:
+        print(f"{'* ' if row['best'] else '  '}{row['name']:44} predicted {row['predicted_tps']:5.1f}  measured {row['measured_tps']:5.1f}  {row['error']:+.0%}")
+    print("* the main prediction")
+
+
+def _engine(folder):
     from tierserve.engines.llamacpp import LlamaCpp
 
-    data = Path(os.environ["TIERSERVE_DATA"])
-    engine = LlamaCpp(args.engine or _newest(data / "engines", "llama-*"), *sorted((data / "engines").glob("cudart-*")))
-    run_suite(load_suite(args.suite), engine, args.results, data / "logs", args.retry_failed, say=lambda text: print(text, flush=True))
-    report(args)
+    engines = Path(os.environ["TIERSERVE_DATA"]) / "engines"
+    return LlamaCpp(folder or _newest(engines, "llama-*"), *sorted(engines.glob("cudart-*")))
 
 
 def report(args) -> None:
@@ -178,6 +203,19 @@ def main(argv=None) -> int:
     p.add_argument("--engine", help="llama.cpp folder (default: the newest in $TIERSERVE_DATA/engines)")
     p.add_argument("--retry-failed", action="store_true")
     p.set_defaults(run=bench)
+
+    p = commands.add_parser("quality", help="ask short questions with known answers, to catch broken output")
+    p.add_argument("suite")
+    p.add_argument("run_name", help="which run of the suite to use")
+    p.add_argument("--questions", type=int, default=100)
+    p.add_argument("--out", default="results/quality.json")
+    p.add_argument("--engine")
+    p.set_defaults(run=quality)
+
+    p = commands.add_parser("check", help="compare a saved prediction with the measurements")
+    p.add_argument("prediction")
+    p.add_argument("--results", default="results/raw")
+    p.set_defaults(run=check)
 
     p = commands.add_parser("report", help="print the results table")
     p.add_argument("--results", default="results/raw")

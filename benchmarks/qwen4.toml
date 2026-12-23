@@ -1,0 +1,109 @@
+# Qwen4-35B-A3B on a 4 GB GPU. The first run is the blind test of results/predictions/qwen4-35b-iq2_s.json.
+#
+# This model almost fills the RAM, so 0.5 GB is left free instead of the usual 1.5 GB. Runs with
+# allow_ssd need more RAM than there is: Windows then reads the missing experts from the SSD.
+
+[model]
+path = "$TIERSERVE_DATA/models/qwen4/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
+ngram = "$TIERSERVE_DATA/models/qwen4/Qwen4-35B-A3B-ngram-Q8_0.gguf"
+
+[base]
+context = 4096
+kv = "q8_0"
+threads = 6
+spare_ram_gb = 0.5
+expert_layers_on_gpu = 6
+
+[workload]
+kinds = ["chat", "code", "maths"]
+prompt_tokens = 200
+output_tokens = 96
+repetitions = 2
+
+# --- the prediction ---
+
+[[run]]
+name = "6 GPU layers, 164 MiB cache, CPU does half the misses"
+moe_cache_mib = 164
+moe_cache_cpu_share = 0.5
+workload = { repetitions = 5 }
+
+[[run]]
+name = "6 GPU layers"
+
+[[run]]
+name = "6 GPU layers, 164 MiB cache"
+moe_cache_mib = 164
+
+# --- more cache, but more experts than fit in RAM ---
+
+[[run]]
+name = "1 GPU layer, 1098 MiB cache, CPU does half the misses"
+expert_layers_on_gpu = 1
+moe_cache_mib = 1098
+moe_cache_cpu_share = 0.5
+allow_ssd = true
+
+[[run]]
+name = "1284 MiB cache"
+expert_layers_on_gpu = 0
+moe_cache_mib = 1284
+allow_ssd = true
+
+[[run]]
+name = "1284 MiB cache, CPU does half the misses"
+expert_layers_on_gpu = 0
+moe_cache_mib = 1284
+moe_cache_cpu_share = 0.5
+allow_ssd = true
+
+[[run]]
+name = "no experts on the GPU"
+expert_layers_on_gpu = 0
+allow_ssd = true
+
+[[run]]
+name = "llama.cpp chooses (--moe-cache-fit)"
+expert_layers_on_gpu = 40
+extra = ["--moe-cache-fit"]
+allow_ssd = true
+
+# --- drafting with the model's own draft layer, which needs GPU memory too ---
+
+[[run]]
+name = "4 GPU layers"
+expert_layers_on_gpu = 4
+allow_ssd = true
+
+[[run]]
+name = "4 GPU layers, drafting"
+expert_layers_on_gpu = 4
+extra = ["--spec-type", "draft-mtp", "--spec-draft-n-max", "3"]
+allow_ssd = true
+
+# --- longer prompts, where the KV cache format could matter ---
+
+[[run]]
+name = "4K prompt, KV q8_0"
+context = 8192
+workload = { kinds = ["chat"], prompt_tokens = 4000 }
+
+[[run]]
+name = "4K prompt, KV fp16"
+context = 8192
+kv = "fp16"
+workload = { kinds = ["chat"], prompt_tokens = 4000 }
+
+[[run]]
+name = "4K prompt, KV q4_0"
+context = 8192
+kv = "q4_0"
+workload = { kinds = ["chat"], prompt_tokens = 4000 }
+
+# --- two people at once ---
+
+[[run]]
+name = "6 GPU layers, 2 users"
+context = 8192
+parallel = 2
+workload = { users = 2 }
