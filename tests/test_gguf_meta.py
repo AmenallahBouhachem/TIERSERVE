@@ -95,6 +95,14 @@ def test_remote_read_matches_local_and_stops_after_the_header(serve, tmp_path):
     assert sum(sent) < 10_000
 
 
+def test_a_remote_header_is_downloaded_only_once(serve, tmp_path):
+    url, sent = serve(looped_model())
+    first = read_model(url, cache_dir=tmp_path)
+    downloaded = len(sent)
+    assert read_model(url, cache_dir=tmp_path).group_bytes == first.group_bytes
+    assert len(sent) == downloaded
+
+
 def test_refuses_a_server_that_would_send_the_whole_file(serve):
     url, _ = serve(looped_model(), ranges=False)
     with pytest.raises(GGUFError, match="range"):

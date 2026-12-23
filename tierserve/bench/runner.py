@@ -8,6 +8,7 @@ import json
 import os
 import re
 import socket
+import sys
 import time
 import tomllib
 from dataclasses import asdict, dataclass, fields
@@ -17,12 +18,11 @@ from pathlib import Path
 from tierserve.bench.workloads import SANITY_ANSWER, SANITY_PROMPT, make_prompt
 from tierserve.client import chat
 from tierserve.costmodel import place_experts
-from tierserve.engines.base import EngineError, EngineProcess, ensure_free_ram, free_ram
+from tierserve.engines.base import ENGINE_RAM, EngineError, EngineProcess, ensure_free_ram, free_ram
 from tierserve.engines.llamacpp import LlamaConfig, cpu_layers
 from tierserve.gguf_meta import Model, read_model
 from tierserve.hardware import gpu, profile
 
-ENGINE_RAM = 500_000_000  # the engine's own buffers, beside the weights
 WORKLOAD = {"kinds": ["chat", "code", "maths"], "prompt_tokens": 1000, "output_tokens": 128, "repetitions": 5}
 
 
@@ -31,6 +31,8 @@ class Run:
     name: str
     config: LlamaConfig
     workload: dict
+    holdout: bool = False  # kept out of the fit, to test the predictions
+    trace: bool = False  # record which experts are used; this slows the engine down
 
 
 @dataclass(frozen=True)
@@ -47,9 +49,9 @@ def load_suite(path) -> Suite:
     runs = []
     for entry in data["run"]:
         settings = {**data.get("base", {}), **entry}
-        name = settings.pop("name")
+        name, holdout, trace = settings.pop("name"), settings.pop("holdout", False), settings.pop("trace", False)
         workload = {**WORKLOAD, **data.get("workload", {}), **settings.pop("workload", {})}
-        runs.append(Run(name, _config(model, files, settings), workload))
+        runs.append(Run(name, _config(model, files, settings), workload, holdout, trace))
     names = [run.name for run in runs]
     if len(set(names)) != len(names):
         raise ValueError(f"{path}: every run needs its own name")
@@ -85,6 +87,7 @@ def run_suite(suite: Suite, engine, out_dir, log_dir, retry_failed=False, say=la
             todo.append((run, path))
     if not todo:
         return
+    _stay_awake()
     shared = {"engine": engine.name, "engine_version": engine.version, "hardware": profile(), "model_sha256": _sha256(suite.model.source, log_dir)}
     for run, path in todo:
         cool_down()
@@ -101,14 +104,18 @@ def _measure(model: Model, run: Run, engine, log_path) -> dict:
     result = {
         "status": "failed",
         "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "holdout": run.holdout,
         "config": asdict(run.config),
         "workload": run.workload,
         "command": engine.command(run.config, port),
         "requests": [],
     }
+    env = dict(engine.env)
+    if run.trace:
+        result["trace_file"] = env["LLAMA_MOE_CACHE_TRACE"] = str(Path(log_path).with_suffix(".trace"))
     try:
         ensure_free_ram(ram_needed(model, run.config))
-        with EngineProcess(result["command"], port, log_path, engine.env) as process:
+        with EngineProcess(result["command"], port, log_path, env) as process:
             result["load_seconds"] = process.load_seconds
             answer = _ask(process, SANITY_PROMPT, 200)
             if SANITY_ANSWER not in answer.text:
@@ -118,6 +125,7 @@ def _measure(model: Model, run: Run, engine, log_path) -> dict:
             disk_before = process.usage()["disk_read"]
             for repetition in range(1, work["repetitions"] + 1):
                 for kind in work["kinds"]:
+                    cool_down(82, 60)
                     answer = _ask(process, make_prompt(kind, work["prompt_tokens"], seed=repetition), work["output_tokens"])
                     result["requests"].append(_request(kind, repetition, answer))
             usage, card = process.usage(), gpu()
@@ -163,15 +171,24 @@ def _request(kind, repetition, answer) -> dict:
     }
 
 
-def cool_down(target_c=65, patience=90) -> None:
+def cool_down(target_c=60, patience=180) -> None:
     """Let a hot laptop GPU recover, so that one run does not slow down the next."""
     deadline = time.monotonic() + patience
     while time.monotonic() < deadline and ((gpu() or {}).get("temperature_c") or 0) > target_c:
-        time.sleep(5)
+        time.sleep(3)
+
+
+def _stay_awake() -> None:
+    """Keep Windows from going to sleep until this program ends."""
+    if sys.platform == "win32":
+        import ctypes
+
+        continuous, system_required = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(continuous | system_required)
 
 
 def _file_name(run: Run, engine) -> str:
-    identity = json.dumps([engine.name, engine.version, asdict(run.config), run.workload], sort_keys=True)
+    identity = json.dumps([engine.name, engine.version, asdict(run.config), run.workload] + ["trace"] * run.trace, sort_keys=True)
     slug = re.sub(r"[^a-z0-9]+", "-", run.name.lower()).strip("-")
     return f"{slug}-{hashlib.sha256(identity.encode()).hexdigest()[:10]}"
 

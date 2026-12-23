@@ -1,15 +1,17 @@
-"""Command line: tierserve inspect | memory | profile | bench | report"""
+"""Command line: tierserve inspect | memory | profile | bench | report | experts | calibrate | plan"""
 
 import argparse
 import json
 import math
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from tierserve.costmodel import KV_BYTES, POLICIES, expert_bytes_per_token, plan_memory, ram_speed_ceiling
 from tierserve.engines.base import EngineError
 from tierserve.gguf_meta import GGUFError, read_model
+from tierserve.planner import CannotRun
 
 GB, GIB = 1e9, 2**30
 
@@ -65,6 +67,81 @@ def report(args) -> None:
     print(table(args.results))
 
 
+def experts(args) -> None:
+    from tierserve.bench.report import load
+    from tierserve.trace import read_trace, summarise
+
+    runs = [run for run in load(args.results) if run["status"] == "ok" and "trace_file" in run]
+    if not runs:
+        raise ValueError("no finished trace runs; add trace = true to a run in a suite")
+    found = summarise({"+".join(run["workload"]["kinds"]): read_trace(run["trace_file"]) for run in runs})
+    Path(args.out).write_text(json.dumps(found, indent=1), encoding="utf-8")
+    print(json.dumps(found, indent=1))
+
+
+def calibrate_speeds(args) -> None:
+    from tierserve.bench.report import load
+    from tierserve.calibrate import calibrate
+    from tierserve.hardware import ssd_bandwidth
+
+    path = os.path.expandvars(args.model)
+    runs = [run for run in load(args.results) if Path(run["config"]["model"]).name == Path(path).name]
+    ssd = max(ssd_bandwidth(path) for _ in range(3))  # other programs can only make it look slower
+    result = calibrate(read_model(path), runs, args.gpu_bandwidth * GB, ssd)
+    Path(args.out).write_text(json.dumps({"calibrated_on": Path(path).name, "hardware": runs[-1]["hardware"], **result}, indent=1), encoding="utf-8")
+    speeds = result["speeds"]
+    print(f"CPU {speeds['cpu'] / GB:.1f} GB/s, PCIe {speeds['pcie'] / GB:.1f} GB/s, SSD {speeds['ssd'] / GB:.1f} GB/s, GPU {speeds['gpu'] / GB:.0f} GB/s (assumed)")
+    for group in ("fit", "holdout"):
+        print(f"\n{'used for the fit' if group == 'fit' else 'held back: predicted before looking'}")
+        for run in result[group]:
+            print(f"  {run['name']:44} predicted {run['predicted_tps']:5.1f}  measured {run['measured_tps']:5.1f}  {run['error']:+.0%}")
+
+
+def plan(args) -> None:
+    from tierserve.costmodel import Speeds
+    from tierserve.engines.base import ENGINE_RAM, RAM_MARGIN, VRAM_MARGIN, free_ram
+    from tierserve.hardware import gpu
+    from tierserve.planner import Machine, choose, ways
+
+    known = json.loads(Path(args.calibration).read_text(encoding="utf-8"))
+    card = gpu()
+    if args.vram is None and card is None:
+        raise ValueError("no NVIDIA card found; give its free memory with --vram")
+    machine = Machine(
+        vram=int(args.vram * GIB) if args.vram else card["free_mib"] * 2**20 - VRAM_MARGIN,
+        ram=int(args.ram * GIB) if args.ram else free_ram() - RAM_MARGIN,
+        gpu_overhead=int(known["gpu_overhead_mib"] * 2**20),
+        engine_ram=ENGINE_RAM,
+        speeds=Speeds(**known["speeds"]),
+        hit_curve=known["hit_curve"],
+        cpu_shares={float(share): left for share, left in known["cpu_shares"].items()},
+    )
+    models = [read_model(os.path.expandvars(source), cache_dir=Path(os.environ["TIERSERVE_DATA"]) / "headers") for source in args.model]
+    best = choose(models, machine, args.context, args.users, args.kv, args.prefer)
+    print(f"{best.model.source.rsplit('/', 1)[-1]}: about {best.tokens_per_second:.0f} tokens/s for one conversation, without drafting")
+    print(f"  why      {best.reason}")
+    print(f"  GPU      {best.vram / GIB:.1f} of {machine.vram / GIB:.1f} GiB")
+    print(f"  RAM      {best.ram / GIB:.1f} of {machine.ram / GIB:.1f} GiB that can be used")
+    print(f"  settings {best.settings}")
+    if args.save:
+        record = {
+            "predicted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "model": best.model.source,
+            "model_bytes": best.model.file_bytes,
+            "machine": {"vram_bytes": machine.vram, "ram_bytes": machine.ram, **known["speeds"]},
+            "calibrated_on": known["calibrated_on"],
+            "best": _describe(best),
+            "all": [_describe(way) for way in ways(best.model, machine, args.context, args.users, args.kv)],
+        }
+        Path(args.save).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.save).write_text(json.dumps(record, indent=1), encoding="utf-8")
+        print(f"  saved to {args.save}")
+
+
+def _describe(plan) -> dict:
+    return {key: getattr(plan, key) for key in ("settings", "tokens_per_second", "vram", "ram", "ssd_share", "reason")}
+
+
 def _newest(folder: Path, pattern: str) -> Path:
     found = sorted(folder.glob(pattern), key=lambda path: path.stat().st_mtime)
     if not found:
@@ -106,10 +183,34 @@ def main(argv=None) -> int:
     p.add_argument("--results", default="results/raw")
     p.set_defaults(run=report)
 
+    p = commands.add_parser("experts", help="show how unevenly the experts are used, from trace runs")
+    p.add_argument("--results", default="results/raw")
+    p.add_argument("--out", default="results/expert-use.json")
+    p.set_defaults(run=experts)
+
+    p = commands.add_parser("calibrate", help="learn this PC's speeds from benchmark results")
+    p.add_argument("model", help="the local model file that was benchmarked")
+    p.add_argument("--results", default="results/raw")
+    p.add_argument("--out", default="results/calibration.json")
+    p.add_argument("--gpu-bandwidth", type=float, default=100, help="GB/s, assumed")
+    p.set_defaults(run=calibrate_speeds)
+
+    p = commands.add_parser("plan", help="choose settings and predict speed, before downloading a model")
+    p.add_argument("model", nargs="+", help=model_help + "; several builds can be compared")
+    p.add_argument("--context", type=int, default=4096)
+    p.add_argument("--users", type=int, default=1)
+    p.add_argument("--kv", choices=KV_BYTES, default="q8_0")
+    p.add_argument("--prefer", choices=("speed", "quality"), default="speed")
+    p.add_argument("--vram", type=float, help="GiB (default: what is free now)")
+    p.add_argument("--ram", type=float, help="GiB the model may use (default: what is free now, less a margin)")
+    p.add_argument("--calibration", default="results/calibration.json")
+    p.add_argument("--save", help="write the prediction to a file, to compare it with a measurement later")
+    p.set_defaults(run=plan)
+
     args = parser.parse_args(argv)
     try:
         args.run(args)
-    except (GGUFError, EngineError, ValueError, FileNotFoundError) as e:
+    except (GGUFError, EngineError, CannotRun, ValueError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0

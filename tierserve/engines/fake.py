@@ -23,6 +23,9 @@ def main():
     parser.add_argument("--crash-after", type=int, help="exit in the middle of an answer, after this many tokens")
     args = parser.parse_args()
 
+    if trace := os.environ.get("LLAMA_MOE_CACHE_TRACE"):
+        with open(trace, "wb") as f:
+            f.write(b"MCT1")
     if args.fail_load:
         sys.exit("error: out of memory while loading the model")
     ready_at = time.monotonic() + args.load_time

@@ -2,11 +2,18 @@ import pytest
 from gguf_builder import looped_model
 
 from tierserve.costmodel import (
+    Speeds,
+    Work,
+    dense_bytes_per_token,
     expert_bytes_per_token,
+    fit_speeds,
+    hit_rate,
     kv_bytes,
     place_experts,
     plan_memory,
     ram_speed_ceiling,
+    seconds_per_token,
+    work_per_token,
 )
 from tierserve.gguf_meta import read_model
 
@@ -75,3 +82,70 @@ def test_speed_ceiling_uses_the_real_size_of_the_missed_experts(model):
     assert ceiling(0) == 1.0  # all 2560 bytes per token come from RAM
     assert ceiling(1280) == 4.0  # only layers 0 and 2 are left: 640 bytes, not 2/5 of 2560
     assert ceiling(2560) == float("inf")
+
+
+# --- speed ---------------------------------------------------------------
+
+SPEEDS = Speeds(cpu=1000, gpu=10_000, pcie=5000, ssd=500, pass_seconds=0.01, cached_pass_seconds=0.02)
+
+
+def test_work_splits_expert_reads_between_cpu_and_gpu(model):
+    # layer 1 (3 passes, 1280 bytes, half its experts used) is on the GPU
+    work = work_per_token(model, cpu_layers=(0, 2))
+    assert (work.cpu, work.upload) == (640, 0)
+    assert (work.gpu_alone, work.gpu_shared) == (1920 + dense_bytes_per_token(model), 0)
+    assert (work.passes, work.cached_passes) == (5, 0)
+
+
+def test_dense_weights_are_read_on_every_pass(model):
+    assert dense_bytes_per_token(model) == 64 + 5 * 96
+
+
+def test_cache_misses_are_uploaded_or_left_to_the_cpu(model):
+    work = work_per_token(model, cpu_layers=(0, 1, 2), hit_rate=0.75, cpu_share=0.5)
+    assert work.upload == work.cpu == 0.125 * 2560
+    assert (work.gpu_alone, work.gpu_shared) == (dense_bytes_per_token(model), 0.875 * 2560)
+    assert work.cached_passes == 5
+
+
+def test_experts_that_do_not_fit_in_ram_are_read_from_the_ssd(model):
+    work = work_per_token(model, cpu_layers=(0, 1, 2), hit_rate=0.75, in_ram=0.6)
+    assert work.ssd == pytest.approx(0.25 * 2560 * 0.4)
+
+
+def test_seconds_per_token_adds_every_part(model):
+    work = Work(cpu=100, gpu_alone=1000, gpu_shared=0, upload=0, ssd=50, passes=5, cached_passes=5)
+    assert seconds_per_token(work, SPEEDS) == pytest.approx(0.1 + 0.1 + 0.1 + 0.05 + 0.1)
+
+
+def test_cpu_and_gpu_work_on_a_cached_layer_at_the_same_time():
+    def seconds(cpu):
+        return seconds_per_token(Work(cpu, gpu_alone=0, gpu_shared=1000, upload=500, ssd=0, passes=0, cached_passes=0), SPEEDS)
+
+    assert seconds(100) == pytest.approx(0.2)  # upload and GPU take 0.2 s, the CPU finishes in 0.1 s
+    assert seconds(300) == pytest.approx(0.3)  # now the CPU is the slower side
+
+
+def test_fit_recovers_known_speeds(model):
+    works = [work_per_token(model, layers) for layers in [(0, 1, 2), (0, 2), (1,)]]
+    works += [work_per_token(model, (0, 1, 2), hit_rate=h) for h in (0.3, 0.6, 0.9)]
+    works += [work_per_token(model, (0, 1, 2), hit_rate=0.5, cpu_share=share) for share in (0.5, 0.95)]
+    found = fit_speeds([(w, seconds_per_token(w, SPEEDS)) for w in works], gpu=SPEEDS.gpu, ssd=SPEEDS.ssd)
+    assert found.cpu == pytest.approx(SPEEDS.cpu)
+    assert found.pcie == pytest.approx(SPEEDS.pcie)
+    assert found.pass_seconds == pytest.approx(SPEEDS.pass_seconds)
+    assert found.cached_pass_seconds == pytest.approx(SPEEDS.cached_pass_seconds)
+
+
+def test_fit_never_returns_a_negative_time(model):
+    works = [work_per_token(model, layers) for layers in [(0, 1, 2), (0, 2), (1,)]]
+    # times that would need a negative cost per pass
+    found = fit_speeds([(w, w.cpu / 1000 - 0.001) for w in works], gpu=1e12, ssd=1)
+    assert found.pass_seconds >= 0 and found.cpu > 0
+
+
+def test_hit_curve_interpolates_and_stays_between_0_and_1():
+    curve = [(0.1, 0.5), (0.3, 0.8)]
+    assert hit_rate(curve, 0) == 0
+    assert hit_rate(curve, 0.2) == pytest.approx(0.65)
+    assert hit_rate(curve, 1) == 1

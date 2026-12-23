@@ -12,6 +12,8 @@ import httpx
 import psutil
 
 RAM_MARGIN = 1_500_000_000  # left free for the system
+ENGINE_RAM = 500_000_000  # the engine's own buffers, beside the weights
+VRAM_MARGIN = 200 * 2**20  # a full GPU makes the driver swap, which is far slower than leaving a little free
 
 
 class EngineError(Exception):

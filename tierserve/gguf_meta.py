@@ -3,12 +3,14 @@
 Only the header is read, about 10 to 20 MB, so a model can be examined before it is downloaded.
 """
 
+import hashlib
 import re
 import struct
 import urllib.error
 import urllib.request
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 
 CHUNK = 4 << 20
 MAX_HEADER = 256 << 20
@@ -81,6 +83,15 @@ class Model:
                 total[_layer(t.name)] += t.nbytes
         return dict(sorted(total.items()))
 
+    @property
+    def dense_layer_bytes(self) -> dict[int | None, int]:
+        """Bytes of the other GPU weights, per layer; None holds those outside the layers, such as the output head."""
+        total = Counter()
+        for t in self.tensors:
+            if self._group(t.name) == "dense":
+                total[_layer(t.name)] += t.nbytes
+        return dict(total)
+
     def _group(self, name: str) -> str:
         layer = _layer(name)
         if layer is not None and layer >= self.n_layers:
@@ -105,13 +116,23 @@ def hf_url(source: str) -> str:
     return f"https://huggingface.co/{org}/{repo}/resolve/main/{path}"
 
 
-def read_model(source: str, chunk: int = CHUNK) -> Model:
+def read_model(source: str, chunk: int = CHUNK, cache_dir=None) -> Model:
+    """With cache_dir, the header of a remote file is kept there and downloaded only once."""
     url = hf_url(source)
+    if cache_dir and url.startswith("http"):
+        saved = Path(cache_dir) / f"{hashlib.sha256(url.encode()).hexdigest()[:24]}.header"
+        if saved.exists():
+            data = saved.read_bytes()
+            return _parse(source, data[8:], int.from_bytes(data[:8], "little"))
     fetch = _fetch_http if url.startswith(("http://", "https://")) else _fetch_file
     data, total = fetch(url, 0, chunk)
     while True:
         try:
-            return _parse(source, data, total)
+            model = _parse(source, data, total)
+            if cache_dir and url.startswith("http"):
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                saved.write_bytes(total.to_bytes(8, "little") + data[: model.header_bytes])
+            return model
         except _NeedMore:
             if len(data) >= total:
                 raise GGUFError(f"{source}: the file ends inside its header") from None

@@ -2,6 +2,8 @@
 
 import struct
 
+from tierserve.gguf_meta import _parse
+
 U32, F32, BOOL, STR, ARR, U64 = 4, 6, 7, 8, 9, 10
 PACK = {U32: "I", F32: "f", BOOL: "?", U64: "Q"}
 
@@ -20,24 +22,35 @@ def _value(kind, value):
     return struct.pack("<" + PACK[kind], value)
 
 
-def build_gguf(metadata, tensors, align=32):
-    """metadata: {key: (kind, value)}; tensors: [(name, dims, type, size in bytes)]."""
+def build_gguf(metadata, tensors, align=32, with_data=True):
+    """metadata: {key: (kind, value)}; tensors: [(name, dims, type, size in bytes)].
+
+    Without data, returns the header and the size that the whole file would have.
+    """
     out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(metadata))
     for key, (kind, value) in metadata.items():
         tag = kind[0] if isinstance(kind, tuple) else kind
         out += _string(key) + struct.pack("<I", tag) + _value(kind, value)
-    offset, data = 0, b""
+    offset, data = 0, bytearray()
     for name, dims, ggml_type, size in tensors:
         out += _string(name) + struct.pack("<I", len(dims))
         out += b"".join(struct.pack("<Q", d) for d in dims)
         out += struct.pack("<IQ", ggml_type, offset)
         padded = (size + align - 1) // align * align
-        data += b"\0" * padded
+        if with_data:
+            data += bytes(padded)
         offset += padded
-    return out + b"\0" * (-len(out) % align) + data
+    out += b"\0" * (-len(out) % align)
+    return bytes(out + data) if with_data else (out, len(out) + offset)
 
 
-def looped_model(expert_bytes=(640, 1280, 640), window=100):
+def big_model(expert_bytes):
+    """The same model with any sizes, without writing a file."""
+    header, size = looped_model(expert_bytes, with_data=False)
+    return _parse("big.gguf", header, size)
+
+
+def looped_model(expert_bytes=(640, 1280, 640), window=100, with_data=True):
     """Three layers, 4 experts each (2 used); the middle layer runs 3 times and layer 2 is global."""
     a = "toy."
     meta = {
@@ -59,4 +72,4 @@ def looped_model(expert_bytes=(640, 1280, 640), window=100):
     for i, size in enumerate(expert_bytes):
         tensors.append((f"blk.{i}.attn_q.weight", [8, 8], 8, 96))
         tensors.append((f"blk.{i}.ffn_down_exps.weight", [8, 2, 4], 22, size))
-    return build_gguf(meta, tensors)
+    return build_gguf(meta, tensors, with_data=with_data)

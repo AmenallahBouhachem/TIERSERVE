@@ -1,0 +1,136 @@
+{
+ "calibrated_on": "Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf",
+ "hardware": {
+  "os": "Windows-10-10.0.26300-SP0",
+  "cpu": "Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz",
+  "cores": 6,
+  "threads": 12,
+  "ram_bytes": 16989061120,
+  "ram_free_bytes": 11761078272,
+  "ram_bandwidth": 35447823735.64796,
+  "ssd_bandwidth": null,
+  "gpu": {
+   "name": "NVIDIA GeForce GTX 1650",
+   "vram_mib": 4096,
+   "free_mib": 3937,
+   "driver": "566.14",
+   "pcie_gen": 3,
+   "pcie_width": 16,
+   "temperature_c": 40,
+   "clock_mhz": 1380
+  }
+ },
+ "speeds": {
+  "cpu": 8419580630.115475,
+  "gpu": 100000000000.0,
+  "pcie": 8662558301.136469,
+  "ssd": 362753618.9672992,
+  "pass_seconds": 0.0,
+  "cached_pass_seconds": 0.0
+ },
+ "hit_curve": [
+  [
+   0.03710044111120169,
+   0.34877721325716693
+  ],
+  [
+   0.14840176444480677,
+   0.5690024080050279
+  ],
+  [
+   0.14840176444480677,
+   0.6502242152466368
+  ],
+  [
+   0.14840176444480677,
+   0.7071304323429566
+  ],
+  [
+   0.2898471961812632,
+   0.8177252717946587
+  ]
+ ],
+ "gpu_overhead_mib": 700.7800000000002,
+ "fit": [
+  {
+   "name": "last layers 2.0 GiB",
+   "predicted_tps": 8.491077364917716,
+   "measured_tps": 8.503823891987459,
+   "error": -0.0014989171026639214
+  },
+  {
+   "name": "looped layers 1.3 GiB",
+   "predicted_tps": 9.603417310172391,
+   "measured_tps": 9.600147426208583,
+   "error": 0.0003406076822196624
+  },
+  {
+   "name": "no experts on GPU",
+   "predicted_tps": 7.711314924934381,
+   "measured_tps": 7.352011417098126,
+   "error": 0.048871456728242446
+  },
+  {
+   "name": "cache 256 MiB",
+   "predicted_tps": 10.28677864097333,
+   "measured_tps": 10.290548123011042,
+   "error": -0.0003663052728244409
+  },
+  {
+   "name": "cache 1024 MiB",
+   "predicted_tps": 17.472912073456737,
+   "measured_tps": 16.435232953224634,
+   "error": 0.063137475640618
+  },
+  {
+   "name": "cache 2000 MiB",
+   "predicted_tps": 22.27538117443888,
+   "measured_tps": 20.63819246130834,
+   "error": 0.07932810570498727
+  },
+  {
+   "name": "cache 1024 MiB, CPU does half the misses",
+   "predicted_tps": 16.011987024988077,
+   "measured_tps": 18.429767756058673,
+   "error": -0.13118888762316416
+  },
+  {
+   "name": "cache 1024 MiB, CPU does 95% of the misses",
+   "predicted_tps": 14.285054210013168,
+   "measured_tps": 17.14059369976742,
+   "error": -0.1665951331541684
+  }
+ ],
+ "holdout": [
+  {
+   "name": "looped layers 2.0 GiB",
+   "predicted_tps": 11.377831236005633,
+   "measured_tps": 12.671692529552956,
+   "error": -0.10210643057585056
+  },
+  {
+   "name": "last layers 1.3 GiB",
+   "predicted_tps": 8.214205897658907,
+   "measured_tps": 7.889600934059773,
+   "error": 0.04114339449005566
+  },
+  {
+   "name": "looped layers 0.6 GiB",
+   "predicted_tps": 8.36799870079454,
+   "measured_tps": 8.490572825809448,
+   "error": -0.014436496515560115
+  },
+  {
+   "name": "cache 512 MiB",
+   "predicted_tps": 11.233160454101373,
+   "measured_tps": 13.08384262552761,
+   "error": -0.14144790826323528
+  },
+  {
+   "name": "cache 1500 MiB",
+   "predicted_tps": 19.526012181678635,
+   "measured_tps": 17.82273530549097,
+   "error": 0.09556764699652498
+  }
+ ]
+}

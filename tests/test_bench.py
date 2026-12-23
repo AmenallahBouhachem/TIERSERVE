@@ -1,5 +1,6 @@
 import json
 import sys
+from pathlib import Path
 
 import pytest
 from gguf_builder import looped_model
@@ -63,7 +64,7 @@ def suite(tmp_path):
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    monkeypatch.setattr(runner, "cool_down", lambda: None)
+    monkeypatch.setattr(runner, "cool_down", lambda *args: None)
     monkeypatch.setattr(runner, "profile", lambda: {"cpu": "test"})
     monkeypatch.setattr(runner, "gpu", lambda: None)
 
@@ -150,6 +151,16 @@ def test_low_ram_is_recorded_as_a_failure(suite, tmp_path, monkeypatch):
     run_suite(suite, FakeEngine(), tmp_path / "raw", log_dir=tmp_path)
     assert list(tmp_path.glob("*.log")) == []  # the engine was never launched
     assert "not enough free RAM" in results(tmp_path / "raw")["all in RAM"]["error"]
+
+
+def test_trace_runs_save_a_trace_and_are_marked(tmp_path, suite):
+    path = tmp_path / "suite.toml"
+    path.write_text(path.read_text() + 'trace = true\nholdout = true\n')
+    run_suite(load_suite(path), FakeEngine(), tmp_path / "raw", log_dir=tmp_path)
+    found = results(tmp_path / "raw")
+    assert Path(found["looped layers first"]["trace_file"]).read_bytes() == b"MCT1"
+    assert found["looped layers first"]["holdout"] is True
+    assert "trace_file" not in found["all in RAM"] and found["all in RAM"]["holdout"] is False
 
 
 def test_report_shows_median_spread_and_failures(suite, tmp_path):
