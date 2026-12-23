@@ -22,9 +22,10 @@ class Answer:
 def chat(url: str, messages: list[dict], max_tokens: int = 128, timeout: float = 600, **options) -> Answer:
     body = {"messages": messages, "max_tokens": max_tokens, "temperature": 0, "stream": True, "cache_prompt": False, **options}
     text, reasoning, finish, timings, first, done = [], [], None, {}, None, False
+    client = httpx.Client(verify=False, trust_env=False)  # made before the clock starts
     started = time.perf_counter()
     try:
-        with httpx.stream("POST", url + "/v1/chat/completions", json=body, timeout=timeout) as response:
+        with client, client.stream("POST", url + "/v1/chat/completions", json=body, timeout=timeout) as response:
             if response.status_code != 200:
                 raise EngineError(f"HTTP {response.status_code}: {response.read().decode(errors='replace')[:500]}")
             for line in response.iter_lines():

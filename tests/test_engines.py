@@ -36,6 +36,11 @@ def test_starts_answers_and_stops(tmp_path):
     assert not psutil.pid_exists(pid)
 
 
+def test_first_token_time_is_the_engines_not_ours(tmp_path):
+    with fake(tmp_path, "--prompt-tps", "1000000", "--tps", "1000") as engine:
+        assert min(ask(engine, max_tokens=2).ttft for _ in range(3)) < 0.05
+
+
 def test_crash_while_loading_shows_the_engine_log(tmp_path):
     with pytest.raises(EngineError, match="out of memory"):
         fake(tmp_path, "--fail-load").start()

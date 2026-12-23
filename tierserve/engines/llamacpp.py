@@ -1,7 +1,13 @@
 """Settings for llama.cpp's llama-server, and what its log says."""
 
+import os
 import re
+import subprocess
 from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+
+from tierserve.engines.base import EngineError
 
 KV_TYPES = {"fp16": "f16", "fp8": "f8_e4m3", "q8_0": "q8_0", "q4_0": "q4_0"}
 
@@ -41,6 +47,31 @@ class LlamaConfig:
         if self.draft:
             args += ["-md", self.draft, "-ngld", "99"]
         return args + list(self.extra)
+
+
+class LlamaCpp:
+    """An unpacked llama.cpp release. Extra folders hold libraries such as the CUDA runtime."""
+
+    name = "llama.cpp"
+
+    def __init__(self, folder, *library_folders):
+        found = [p for p in Path(folder).rglob("llama-server*") if p.stem == "llama-server"]
+        if not found:
+            raise EngineError(f"no llama-server in {folder}")
+        self.executable = str(found[0])
+        self.env = {"PATH": os.pathsep.join([*map(str, library_folders), os.environ["PATH"]])}
+
+    @cached_property
+    def version(self) -> str:
+        out = subprocess.run([self.executable, "--version"], capture_output=True, text=True, timeout=60, env={**os.environ, **self.env})
+        match = re.search(r"version: (.+)", out.stdout + out.stderr)
+        return match[1].strip() if match else "unknown"
+
+    def command(self, config, port: int) -> list[str]:
+        return config.command(self.executable, port)
+
+    def parse_log(self, log: str) -> dict:
+        return parse_log(log)
 
 
 def cpu_layers(experts_in_vram: dict[int, int], n_expert: int) -> tuple[int, ...]:

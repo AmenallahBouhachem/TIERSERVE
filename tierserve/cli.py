@@ -1,10 +1,14 @@
-"""Command line: tierserve inspect | memory"""
+"""Command line: tierserve inspect | memory | profile | bench | report"""
 
 import argparse
+import json
 import math
+import os
 import sys
+from pathlib import Path
 
 from tierserve.costmodel import KV_BYTES, POLICIES, expert_bytes_per_token, plan_memory, ram_speed_ceiling
+from tierserve.engines.base import EngineError
 from tierserve.gguf_meta import GGUFError, read_model
 
 GB, GIB = 1e9, 2**30
@@ -39,7 +43,37 @@ def memory(args) -> None:
             )
 
 
+def show_profile(args) -> None:
+    from tierserve.hardware import profile
+
+    print(json.dumps(profile(args.ssd_file), indent=1))
+
+
+def bench(args) -> None:
+    from tierserve.bench.runner import load_suite, run_suite
+    from tierserve.engines.llamacpp import LlamaCpp
+
+    data = Path(os.environ["TIERSERVE_DATA"])
+    engine = LlamaCpp(args.engine or _newest(data / "engines", "llama-*"), *sorted((data / "engines").glob("cudart-*")))
+    run_suite(load_suite(args.suite), engine, args.results, data / "logs", args.retry_failed, say=lambda text: print(text, flush=True))
+    report(args)
+
+
+def report(args) -> None:
+    from tierserve.bench.report import table
+
+    print(table(args.results))
+
+
+def _newest(folder: Path, pattern: str) -> Path:
+    found = sorted(folder.glob(pattern), key=lambda path: path.stat().st_mtime)
+    if not found:
+        raise EngineError(f"no engine matching {pattern} in {folder}")
+    return found[-1]
+
+
 def main(argv=None) -> int:
+    os.environ.setdefault("TIERSERVE_DATA", str(Path.home() / "tierserve-data"))
     parser = argparse.ArgumentParser(prog="tierserve", description=__doc__)
     commands = parser.add_subparsers(required=True)
     model_help = "local path, URL, or hf:org/repo/file.gguf"
@@ -57,10 +91,25 @@ def main(argv=None) -> int:
     p.add_argument("--ram-bandwidth", type=float, default=40, help="GB/s")
     p.set_defaults(run=memory)
 
+    p = commands.add_parser("profile", help="measure this PC")
+    p.add_argument("--ssd-file", help="a large file on the SSD to test, for example a model")
+    p.set_defaults(run=show_profile)
+
+    p = commands.add_parser("bench", help="run a benchmark suite; finished runs are skipped")
+    p.add_argument("suite", help="a TOML file, see benchmarks/")
+    p.add_argument("--results", default="results/raw")
+    p.add_argument("--engine", help="llama.cpp folder (default: the newest in $TIERSERVE_DATA/engines)")
+    p.add_argument("--retry-failed", action="store_true")
+    p.set_defaults(run=bench)
+
+    p = commands.add_parser("report", help="print the results table")
+    p.add_argument("--results", default="results/raw")
+    p.set_defaults(run=report)
+
     args = parser.parse_args(argv)
     try:
         args.run(args)
-    except GGUFError as e:
+    except (GGUFError, EngineError, ValueError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0

@@ -1,0 +1,39 @@
+# First real suite: does the GPU expert cache beat keeping layers on the GPU?
+# Run with: tierserve bench benchmarks/inkling-first.toml
+
+[model]
+path = "$TIERSERVE_DATA/models/inkling/Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf"
+draft = "$TIERSERVE_DATA/models/inkling/dspark-Inkling-2-Mini-Q8_0.gguf"
+
+[base]
+context = 4096
+kv = "q8_0"
+threads = 6
+cpu_layers = "all"
+
+[workload]
+kinds = ["chat", "code", "maths"]
+prompt_tokens = 500
+output_tokens = 96
+repetitions = 2
+
+[[run]]
+name = "all experts in RAM"
+
+[[run]]
+name = "last layers on GPU, 1.3 GiB"
+vram_for_experts_gib = 1.3
+policy = "last-layers"
+
+[[run]]
+name = "looped layers on GPU, 1.3 GiB"
+vram_for_experts_gib = 1.3
+policy = "loop-first"
+
+[[run]]
+name = "expert cache 512 MiB"
+moe_cache_mib = 512
+
+[[run]]
+name = "expert cache 1300 MiB"
+moe_cache_mib = 1300
