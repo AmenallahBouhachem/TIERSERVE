@@ -1,0 +1,115 @@
+"""Start, watch and stop an inference engine as a child process."""
+
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import psutil
+
+RAM_MARGIN = 1_500_000_000  # left free for the system
+
+
+class EngineError(Exception):
+    """The engine could not start, crashed, or gave a broken answer."""
+
+
+def free_ram() -> int:
+    return psutil.virtual_memory().available
+
+
+def ensure_free_ram(needed: int, margin: int = RAM_MARGIN) -> None:
+    """Refuse to start a model that would push the PC into swapping."""
+    missing = needed + margin - free_ram()
+    if missing > 0:
+        raise EngineError(
+            f"not enough free RAM: needs {needed / 1e9:.1f} GB plus {margin / 1e9:.1f} GB spare, "
+            f"{free_ram() / 1e9:.1f} GB is free; close programs using about {missing / 1e9:.1f} GB"
+        )
+
+
+class EngineProcess:
+    """Use as a context manager so that the engine always stops."""
+
+    def __init__(self, command, port, log_path, env=None, ready_timeout=300):
+        self.command, self.port, self.log_path = command, port, Path(log_path)
+        self.env, self.ready_timeout = env or {}, ready_timeout
+        self.url = f"http://127.0.0.1:{port}"
+        self.load_seconds = None
+        self._process = None
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *_):
+        self.stop()
+
+    @property
+    def pid(self) -> int:
+        return self._process.pid
+
+    def start(self):
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", self.port)) == 0:
+                raise EngineError(f"port {self.port} is already in use")
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        # its own process group, so that the stop signal reaches the engine and not us
+        options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {"start_new_session": True}
+        started = time.perf_counter()
+        with open(self.log_path, "wb") as log:
+            self._process = subprocess.Popen(
+                self.command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env={**os.environ, **self.env}, **options
+            )
+        try:
+            self._wait_until_ready(started + self.ready_timeout)
+        except BaseException:
+            self.stop()
+            raise
+        self.load_seconds = time.perf_counter() - started
+        return self
+
+    def _wait_until_ready(self, deadline):
+        while time.perf_counter() < deadline:
+            if self._process.poll() is not None:
+                raise EngineError(f"the engine stopped while starting (exit code {self._process.returncode}):\n{self.log_tail()}")
+            try:
+                if httpx.get(self.url + "/health", timeout=2).status_code == 200:
+                    return
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.1)
+        raise EngineError(f"the engine was not ready after {self.ready_timeout:g} s:\n{self.log_tail()}")
+
+    def stop(self, patience=20):
+        """Ask politely first: llama.cpp writes its cache statistics when it exits normally."""
+        if self._process is None or self._process.poll() is not None:
+            return
+        try:
+            children = psutil.Process(self._process.pid).children(recursive=True)
+        except psutil.NoSuchProcess:  # it died just now
+            children = []
+        try:
+            self._process.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT)
+            self._process.wait(patience)
+        except (subprocess.TimeoutExpired, OSError):
+            self._process.kill()
+            self._process.wait(10)
+        for child in children:
+            if child.is_running():
+                child.kill()
+
+    def usage(self) -> dict:
+        """Memory held and bytes read from disk so far."""
+        process = psutil.Process(self._process.pid)
+        memory = process.memory_info()
+        return {"rss": memory.rss, "private": getattr(memory, "private", memory.rss), "disk_read": process.io_counters().read_bytes}
+
+    def log(self) -> str:
+        return self.log_path.read_text(encoding="utf-8", errors="replace")
+
+    def log_tail(self, lines=15) -> str:
+        return "\n".join(self.log().splitlines()[-lines:])
