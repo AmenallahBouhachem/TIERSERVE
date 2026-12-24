@@ -52,4 +52,6 @@ do not damage the output. It is not a measure of how clever the model is.
 Items 2 and 3 are explanations still to be tested. A corrected formula will have seen these results, so its errors on them
 will not count as predictions.
 
+The correction and its own test are in the [second prediction](qwen4-35b-iq2_s-second.md).
+
 To redo the table and the chart: `tierserve check results/predictions/qwen4-35b-iq2_s.json --plot results/predictions/qwen4-35b-iq2_s-measured.svg`

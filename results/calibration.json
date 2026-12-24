@@ -1,13 +1,16 @@
 {
- "calibrated_on": "Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf",
+ "calibrated_on": [
+  "Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf",
+  "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
+ ],
  "hardware": {
   "os": "Windows-10-10.0.26300-SP0",
   "cpu": "Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz",
   "cores": 6,
   "threads": 12,
   "ram_bytes": 16989061120,
-  "ram_free_bytes": 11761078272,
-  "ram_bandwidth": 35447823735.64796,
+  "ram_free_bytes": 12702515200,
+  "ram_bandwidth": 33138845237.569435,
   "ssd_bandwidth": null,
   "gpu": {
    "name": "NVIDIA GeForce GTX 1650",
@@ -16,118 +19,201 @@
    "driver": "566.14",
    "pcie_gen": 3,
    "pcie_width": 16,
-   "temperature_c": 40,
+   "temperature_c": 39,
    "clock_mhz": 1380
   }
  },
  "speeds": {
-  "cpu": 9174148559.406425,
-  "gpu": 100000000000.0,
-  "pcie": 9110266067.930933,
-  "ssd": 1172382744.1360052,
-  "pass_seconds": 0.00012959140391213266,
-  "cached_pass_seconds": 0.0
+  "cpu": 9350572749.133854,
+  "gpu": 62426037324.5431,
+  "pcie": 11947919837.720444,
+  "ssd": 1176603031.15111,
+  "overlap": 0.75
  },
- "hit_curve": [
-  [
-   0.03710044111120169,
-   0.34877721325716693
+ "hit_curves": {
+  "inkling2_loop": [
+   [
+    0.03710044111120169,
+    0.34877721325716693
+   ],
+   [
+    0.14840176444480677,
+    0.7071304323429566
+   ],
+   [
+    0.2898471961812632,
+    0.8177252717946587
+   ]
   ],
-  [
-   0.14840176444480677,
-   0.7071304323429566
-  ],
-  [
-   0.2898471961812632,
-   0.8177252717946587
+  "qwen4exp": [
+   [
+    0.019312293923692887,
+    0.24081692251044326
+   ],
+   [
+    0.13358302122347065,
+    0.6868677055688276
+   ]
   ]
- ],
+ },
  "cpu_shares": {
   "0.0": 1.0,
-  "0.5": 0.9195251477046876,
+  "0.5": 0.9385560320896912,
   "0.95": 0.8046640081939834
  },
- "gpu_overhead_mib": 700.7800000000002,
+ "gpu_overhead_mib": {
+  "inkling2_loop": 700.7800000000002,
+  "qwen4exp": 559.2299999999998
+ },
  "fit": [
   {
+   "model": "inkling2_loop",
    "name": "last layers 2.0 GiB",
-   "predicted_tps": 8.64906645984825,
+   "predicted_tps": 8.525377103852616,
    "measured_tps": 8.503823891987459,
-   "error": 0.01707967729642701
+   "error": 0.00253453177522478
   },
   {
+   "model": "inkling2_loop",
    "name": "looped layers 1.3 GiB",
-   "predicted_tps": 9.68959859285545,
+   "predicted_tps": 9.446240512633855,
    "measured_tps": 9.600147426208583,
-   "error": 0.009317686768295141
+   "error": -0.016031723966504874
   },
   {
+   "model": "inkling2_loop",
    "name": "no experts on GPU",
-   "predicted_tps": 7.90771701045265,
+   "predicted_tps": 7.86012352877779,
    "measured_tps": 7.352011417098126,
-   "error": 0.07558551827900506
+   "error": 0.06911198621073678
   },
   {
+   "model": "inkling2_loop",
    "name": "cache 256 MiB",
-   "predicted_tps": 10.013816839727832,
+   "predicted_tps": 10.861909879327031,
    "measured_tps": 10.290548123011042,
-   "error": -0.026891792349175492
+   "error": 0.05552296626827369
   },
   {
+   "model": "inkling2_loop",
    "name": "cache 1024 MiB",
-   "predicted_tps": 16.16917219757681,
+   "predicted_tps": 15.246492710007551,
    "measured_tps": 16.435232953224634,
-   "error": -0.016188438363182622
+   "error": -0.07232877359270096
   },
   {
+   "model": "inkling2_loop",
    "name": "cache 2000 MiB",
-   "predicted_tps": 19.954654842762245,
+   "predicted_tps": 18.481854779361143,
    "measured_tps": 20.63819246130834,
-   "error": -0.03312003315346357
+   "error": -0.10448287494119513
   },
   {
+   "model": "inkling2_loop",
    "name": "cache 1024 MiB, CPU does half the misses",
-   "predicted_tps": 20.990869962482964,
+   "predicted_tps": 18.053284379104017,
    "measured_tps": 18.429767756058673,
-   "error": 0.13896551710926164
+   "error": -0.020428004407754385
   },
   {
+   "model": "inkling2_loop",
    "name": "cache 1024 MiB, CPU does 95% of the misses",
-   "predicted_tps": 15.565124439459108,
+   "predicted_tps": 14.497177814371973,
    "measured_tps": 17.14059369976742,
-   "error": -0.09191450937488188
+   "error": -0.15421962224279995
+  },
+  {
+   "model": "qwen4exp",
+   "name": "6 GPU layers, 164 MiB cache, CPU does half the misses",
+   "predicted_tps": 23.017483896821826,
+   "measured_tps": 19.69065361362875,
+   "error": 0.16895479187600104
+  },
+  {
+   "model": "qwen4exp",
+   "name": "6 GPU layers",
+   "predicted_tps": 16.230633674563745,
+   "measured_tps": 15.790720674980689,
+   "error": 0.02785895644902814
+  },
+  {
+   "model": "qwen4exp",
+   "name": "6 GPU layers, 164 MiB cache",
+   "predicted_tps": 18.79636581490793,
+   "measured_tps": 17.420286831892632,
+   "error": 0.0789929004209049
+  },
+  {
+   "model": "qwen4exp",
+   "name": "1 GPU layer, 1098 MiB cache, CPU does half the misses",
+   "predicted_tps": 24.3213977649253,
+   "measured_tps": 23.692977814956425,
+   "error": 0.026523468467192002
+  },
+  {
+   "model": "qwen4exp",
+   "name": "1284 MiB cache",
+   "predicted_tps": 22.865105641582502,
+   "measured_tps": 23.471374731722847,
+   "error": -0.02583014830064212
+  },
+  {
+   "model": "qwen4exp",
+   "name": "1284 MiB cache, CPU does half the misses",
+   "predicted_tps": 24.395239387542176,
+   "measured_tps": 24.388558235989027,
+   "error": 0.0002739461467340387
+  },
+  {
+   "model": "qwen4exp",
+   "name": "no experts on the GPU",
+   "predicted_tps": 15.348407559172438,
+   "measured_tps": 13.91167753932139,
+   "error": 0.10327510940288298
+  },
+  {
+   "model": "qwen4exp",
+   "name": "4 GPU layers",
+   "predicted_tps": 15.942023364936812,
+   "measured_tps": 14.906041957230176,
+   "error": 0.06950077094101648
   }
  ],
  "holdout": [
   {
+   "model": "inkling2_loop",
    "name": "looped layers 2.0 GiB",
-   "predicted_tps": 11.309333697261776,
+   "predicted_tps": 10.834365593520264,
    "measured_tps": 12.671692529552956,
-   "error": -0.10751198619394242
+   "error": -0.14499459576908713
   },
   {
+   "model": "inkling2_loop",
    "name": "last layers 1.3 GiB",
-   "predicted_tps": 8.38697320097142,
+   "predicted_tps": 8.290251384766009,
    "measured_tps": 7.889600934059773,
-   "error": 0.06304149868524633
+   "error": 0.05078209329658345
   },
   {
+   "model": "inkling2_loop",
    "name": "looped layers 0.6 GiB",
-   "predicted_tps": 8.532711153989197,
+   "predicted_tps": 8.424053510971795,
    "measured_tps": 8.490572825809448,
-   "error": 0.004962954684477605
+   "error": -0.007834490817327233
   },
   {
+   "model": "inkling2_loop",
    "name": "cache 512 MiB",
-   "predicted_tps": 11.469199501195675,
+   "predicted_tps": 12.37786755493387,
    "measured_tps": 13.08384262552761,
-   "error": -0.12340740947018425
+   "error": -0.05395777760398368
   },
   {
+   "model": "inkling2_loop",
    "name": "cache 1500 MiB",
-   "predicted_tps": 17.817656251055126,
+   "predicted_tps": 16.37600714907906,
    "measured_tps": 17.82273530549097,
-   "error": -0.0002849761469709833
+   "error": -0.0811731831065341
   }
  ]
 }

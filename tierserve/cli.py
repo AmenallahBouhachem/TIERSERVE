@@ -113,17 +113,18 @@ def calibrate_speeds(args) -> None:
     from tierserve.calibrate import calibrate
     from tierserve.hardware import ssd_bandwidth
 
-    path = os.path.expandvars(args.model)
-    runs = [run for run in load(args.results) if Path(run["config"]["model"]).name == Path(path).name]
-    ssd = max(ssd_bandwidth(path) for _ in range(3))  # other programs can only make it look slower
-    result = calibrate(read_model(path), runs, args.gpu_bandwidth * GB, ssd)
-    Path(args.out).write_text(json.dumps({"calibrated_on": Path(path).name, "hardware": runs[-1]["hardware"], **result}, indent=1), encoding="utf-8")
+    paths, runs = [os.path.expandvars(model) for model in args.model], load(args.results)
+    measured = [(read_model(path), [run for run in runs if Path(run["config"]["model"]).name == Path(path).name]) for path in paths]
+    ssd = max(ssd_bandwidth(paths[0]) for _ in range(3))  # other programs can only make it look slower
+    result = calibrate(measured, ssd)
+    record = {"calibrated_on": [Path(path).name for path in paths], "hardware": runs[-1]["hardware"], **result}
+    Path(args.out).write_text(json.dumps(record, indent=1), encoding="utf-8")
     speeds = result["speeds"]
-    print(f"CPU {speeds['cpu'] / GB:.1f} GB/s, PCIe {speeds['pcie'] / GB:.1f} GB/s, SSD {speeds['ssd'] / GB:.1f} GB/s, GPU {speeds['gpu'] / GB:.0f} GB/s (assumed)")
+    print(f"CPU {speeds['cpu'] / GB:.1f} GB/s, PCIe {speeds['pcie'] / GB:.1f} GB/s, SSD {speeds['ssd'] / GB:.1f} GB/s, GPU {speeds['gpu'] / GB:.0f} GB/s, overlap {speeds['overlap']:.0%}")
     for group in ("fit", "holdout"):
-        print(f"\n{'used for the fit' if group == 'fit' else 'held back: predicted before looking'}")
+        print(f"\n{'used for the fit' if group == 'fit' else 'held back: not used for the fit'}")
         for run in result[group]:
-            print(f"  {run['name']:44} predicted {run['predicted_tps']:5.1f}  measured {run['measured_tps']:5.1f}  {run['error']:+.0%}")
+            print(f"  {run['model']:10} {run['name']:54} predicted {run['predicted_tps']:5.1f}  measured {run['measured_tps']:5.1f}  {run['error']:+.0%}")
 
 
 def plan(args) -> None:
@@ -139,10 +140,10 @@ def plan(args) -> None:
     machine = Machine(
         vram=int(args.vram * GIB) if args.vram else card["free_mib"] * 2**20 - VRAM_MARGIN,
         ram=int(args.ram * GIB) if args.ram else free_ram() - RAM_MARGIN,
-        gpu_overhead=int(known["gpu_overhead_mib"] * 2**20),
+        gpu_overhead={arch: int(mib * 2**20) for arch, mib in known["gpu_overhead_mib"].items()},
         engine_ram=ENGINE_RAM,
         speeds=Speeds(**known["speeds"]),
-        hit_curve=known["hit_curve"],
+        hit_curves=known["hit_curves"],
         cpu_shares={float(share): left for share, left in known["cpu_shares"].items()},
     )
     models = [read_model(os.path.expandvars(source), cache_dir=Path(os.environ["TIERSERVE_DATA"]) / "headers") for source in args.model]
@@ -232,10 +233,9 @@ def main(argv=None) -> int:
     p.set_defaults(run=experts)
 
     p = commands.add_parser("calibrate", help="learn this PC's speeds from benchmark results")
-    p.add_argument("model", help="the local model file that was benchmarked")
+    p.add_argument("model", nargs="+", help="the local model files that were benchmarked")
     p.add_argument("--results", default="results/raw")
     p.add_argument("--out", default="results/calibration.json")
-    p.add_argument("--gpu-bandwidth", type=float, default=100, help="GB/s, assumed")
     p.set_defaults(run=calibrate_speeds)
 
     p = commands.add_parser("plan", help="choose settings and predict speed, before downloading a model")

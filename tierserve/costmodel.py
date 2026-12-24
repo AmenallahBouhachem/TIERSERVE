@@ -10,6 +10,7 @@ from tierserve.gguf_meta import Model
 # Bytes per stored KV value. q8_0 and q4_0 are ggml blocks of 32 values plus a scale.
 KV_BYTES = {"fp16": 2.0, "fp8": 1.0, "q8_0": 34 / 32, "q4_0": 18 / 32}
 POLICIES = ("loop-first", "last-layers")
+OVERLAPS = (1.0, 0.75, 0.5, 0.25, 0.0)
 
 
 @dataclass(frozen=True)
@@ -21,27 +22,24 @@ class Placement:
 
 @dataclass(frozen=True)
 class Work:
-    """What the PC has to do for one token."""
+    """Bytes that have to be handled for one token."""
 
-    cpu: float  # expert bytes computed by the CPU
-    gpu_alone: float  # bytes computed by the GPU while the CPU waits: other weights, and layers placed on the GPU
-    gpu_shared: float  # expert bytes computed by the GPU in cached layers, while the CPU can work too
-    upload: float  # expert bytes copied from RAM to the GPU
-    ssd: float  # expert bytes that have to be read from the SSD first
-    passes: int  # layers run, counting looped layers once per pass
-    cached_passes: int  # the same, for layers that go through the GPU expert cache
+    cpu: float  # experts computed by the CPU
+    gpu_alone: float  # computed by the GPU while the CPU waits: other weights, and layers placed on the GPU
+    gpu_shared: float  # experts computed by the GPU in cached layers, while the CPU can work too
+    upload: float  # experts copied from RAM to the GPU
+    ssd: float  # experts that have to be read from the SSD first
 
 
 @dataclass(frozen=True)
 class Speeds:
-    """What this PC can do: bytes per second, and fixed seconds per layer pass."""
+    """What this PC can do, in bytes per second."""
 
     cpu: float
-    gpu: float
+    gpu: float  # effective: it also covers small fixed costs, so it is lower than the card's memory speed
     pcie: float
     ssd: float
-    pass_seconds: float
-    cached_pass_seconds: float
+    overlap: float  # in cached layers, how much of the faster side's work is hidden behind the slower side (0 to 1)
 
 
 @dataclass(frozen=True)
@@ -73,93 +71,87 @@ def dense_bytes_per_token(model: Model) -> float:
     return sum(size * (visits[layer] if layer is not None else 1) for layer, size in model.dense_layer_bytes.items())
 
 
-def work_per_token(model: Model, cpu_layers, hit_rate=None, cpu_share=0.0, in_ram=1.0) -> Work:
+def work_per_token(model: Model, cpu_layers, hit_rate=None, cpu_share=0.0, from_ssd=0.0) -> Work:
     """Work for one token.
 
     cpu_layers: layers whose experts live in RAM.
     hit_rate:   share of their reads found in the GPU expert cache; None means there is no cache.
     cpu_share:  share of the cache misses that the CPU computes; the others are uploaded.
-    in_ram:     share of those experts that fit in RAM; the others come from the SSD.
+    from_ssd:   share of the reads whose expert is not in RAM.
     """
-    visits, used = model.visits, model.n_expert_used / model.n_expert
-    from_ram = sum(visits[i] * model.expert_layer_bytes[i] for i in cpu_layers) * used
-    if hit_rate is None:
-        cpu, upload, missed = from_ram, 0.0, from_ram
-    else:
-        missed = (1 - hit_rate) * from_ram
-        cpu, upload = missed * cpu_share, missed * (1 - cpu_share)
+    sizes, visits, used = model.expert_layer_bytes, model.visits, model.n_expert_used / model.n_expert
+    reads = sum(visits[i] * sizes[i] for i in cpu_layers) * used
+    missed = reads if hit_rate is None else (1 - hit_rate) * reads
+    cpu = missed if hit_rate is None else missed * cpu_share
     return Work(
         cpu=cpu,
-        gpu_alone=expert_bytes_per_token(model) - from_ram + dense_bytes_per_token(model),
-        gpu_shared=0.0 if hit_rate is None else from_ram - cpu,
-        upload=upload,
-        ssd=missed * (1 - in_ram),
-        passes=sum(visits),
-        cached_passes=0 if hit_rate is None else sum(visits[i] for i in cpu_layers),
+        gpu_alone=expert_bytes_per_token(model) - reads + dense_bytes_per_token(model),
+        gpu_shared=reads - cpu,
+        upload=missed - cpu,
+        ssd=min(missed, reads * from_ssd),
     )
 
 
 def seconds_per_token(work: Work, speeds: Speeds) -> float:
-    cpu_side = work.cpu / speeds.cpu
-    gpu_side = work.gpu_shared / speeds.gpu + work.upload / speeds.pcie
-    return (
-        max(cpu_side, gpu_side)
-        + work.gpu_alone / speeds.gpu
-        + work.ssd / speeds.ssd
-        + work.passes * speeds.pass_seconds
-        + work.cached_passes * speeds.cached_pass_seconds
-    )
+    sides = work.cpu / speeds.cpu, work.gpu_shared / speeds.gpu + work.upload / speeds.pcie
+    return max(sides) + (1 - speeds.overlap) * min(sides) + work.gpu_alone / speeds.gpu + work.ssd / speeds.ssd
 
 
-def fit_speeds(observations: list[tuple[Work, float]], gpu: float, ssd: float) -> Speeds:
-    """Least squares on (work, measured seconds per token), counting relative errors.
+def fit_speeds(observations: list[tuple[Work, float]], ssd: float) -> Speeds:
+    """Speeds that best explain (work, measured seconds per token), counting relative errors.
 
-    In a cached layer only the slower side counts, and which side that is depends on the result. So
-    the fit starts by assuming the GPU side, and repeats until the choice no longer changes.
-
-    The GPU's own speed cannot be separated from the rest with runs of a single model, because every
-    expert byte the CPU does not compute is computed by the GPU. So it is given, not fitted.
+    Each overlap is judged on runs left out of the fit one by one, so a lucky fit does not win.
     """
-    cpu_is_slower = [not w.cached_passes for w, _ in observations]
+
+    def left_out_error(overlap):
+        total = 0.0
+        for i, (work, seconds) in enumerate(observations):
+            speeds = _fit(observations[:i] + observations[i + 1 :], ssd, overlap)
+            total += abs(seconds / seconds_per_token(work, speeds) - 1)
+        return round(total / len(observations), 6)
+
+    return _fit(observations, ssd, min(OVERLAPS, key=left_out_error))
+
+
+def _fit(observations, ssd, overlap) -> Speeds:
+    """Least squares. Which side is slower depends on the result, so it is repeated until that settles."""
+    cpu_is_slower = [not work.gpu_shared for work, _ in observations]
     for _ in range(20):
-        speeds = _fit_linear(observations, cpu_is_slower, gpu, ssd)
-        now = [w.cpu / speeds.cpu > w.gpu_shared / gpu + w.upload / speeds.pcie or not w.cached_passes for w, _ in observations]
+        speeds = _fit_linear(observations, cpu_is_slower, ssd, overlap)
+        now = [w.cpu / speeds.cpu > w.gpu_shared / speeds.gpu + w.upload / speeds.pcie for w, _ in observations]
         if now == cpu_is_slower:
             break
         cpu_is_slower = now
     return speeds
 
 
-def _fit_linear(observations, cpu_is_slower, gpu, ssd) -> Speeds:
+def _fit_linear(observations, cpu_is_slower, ssd, overlap) -> Speeds:
     rows, times = [], []
-    for (w, seconds), on_cpu in zip(observations, cpu_is_slower):
-        rows.append([w.cpu if on_cpu else 0, 0 if on_cpu else w.upload, w.passes, w.cached_passes])
-        times.append(seconds - w.gpu_alone / gpu - w.ssd / ssd - (0 if on_cpu else w.gpu_shared / gpu))
+    for (w, seconds), cpu_slower in zip(observations, cpu_is_slower):
+        cpu_part, gpu_part = (1, 1 - overlap) if cpu_slower else (1 - overlap, 1)
+        rows.append([w.cpu * cpu_part, w.gpu_alone + w.gpu_shared * gpu_part, w.upload * gpu_part])
+        times.append(seconds - w.ssd / ssd)
     weight = 1 / np.array([seconds for _, seconds in observations])
     rows, times = np.array(rows, dtype=float) * weight[:, None], np.array(times) * weight
     scale = np.where(rows.max(axis=0) > 0, rows.max(axis=0), 1)
-    active, solution = list(range(4)), np.zeros(4)
+    active, solution = [0, 1, 2], np.zeros(3)
     while active:  # drop a part whose cost would come out negative, then fit again
         found = np.linalg.lstsq(rows[:, active] / scale[active], times, rcond=None)[0]
         if found.min() >= 0:
             solution[active] = found / scale[active]
             break
         active.pop(int(found.argmin()))
-    cpu, upload, per_pass, per_cached_pass = (float(x) for x in solution)
-    return Speeds(
-        cpu=1 / cpu if cpu else math.inf,
-        gpu=gpu,
-        pcie=1 / upload if upload else math.inf,
-        ssd=ssd,
-        pass_seconds=per_pass,
-        cached_pass_seconds=per_cached_pass,
-    )
+    cpu, gpu, pcie = (1 / float(cost) if cost else math.inf for cost in solution)
+    return Speeds(cpu, gpu, pcie, ssd, overlap)
 
 
 def hit_rate(curve: list[tuple[float, float]], share: float) -> float:
-    """Expert-cache hit rate when `share` of the experts fits in the cache, read off measured points."""
-    xs, ys = zip((0.0, 0.0), *sorted(curve), (1.0, 1.0))
-    return float(np.interp(share, xs, ys))
+    """Share of the expert reads found in a cache that holds `share` of the experts, read off measured points.
+
+    The most used experts are cached first, so the curve starts steeply. On a square-root scale it is nearly straight.
+    """
+    xs, ys = zip((0.0, 0.0), *sorted(map(tuple, curve)), (1.0, 1.0))
+    return float(np.interp(math.sqrt(share), np.sqrt(xs), np.maximum.accumulate(ys)))
 
 
 def kv_bytes(model: Model, context: int, kv: str) -> int:

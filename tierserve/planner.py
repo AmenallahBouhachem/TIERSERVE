@@ -8,7 +8,7 @@ from tierserve.gguf_meta import Model
 
 GIB, MIB = 2**30, 2**20
 
-# Expert-cache hit rates by share of experts cached, for models that were not measured here.
+# Expert-cache hit rates by share of experts cached, measured by others. Used together with our own.
 # Qwen4-35B GSQ-RCO: a Strata community report of 2026-12-06 on a Radeon R9700, so another engine's cache.
 PUBLISHED_HITS = {"qwen4exp": [(0.114, 0.671), (0.137, 0.705), (0.457, 0.928), (0.547, 0.953)]}
 
@@ -21,11 +21,19 @@ class CannotRun(Exception):
 class Machine:
     vram: int  # bytes that can be used
     ram: int
-    gpu_overhead: int  # the engine's own GPU memory
+    gpu_overhead: dict[str, int]  # the engine's own GPU memory, by model architecture
     engine_ram: int  # the engine's own RAM
     speeds: Speeds
-    hit_curve: list
+    hit_curves: dict[str, list]  # measured points, by model architecture
     cpu_shares: dict[float, float]  # share of the misses given to the CPU -> how much of the hit rate is left
+
+    def curve(self, arch: str) -> list:
+        """Points for this kind of model, or those of every measured model if it is new."""
+        known = [*self.hit_curves.get(arch, []), *PUBLISHED_HITS.get(arch, [])]
+        return known or [point for points in self.hit_curves.values() for point in points]
+
+    def overhead(self, arch: str) -> int:
+        return self.gpu_overhead.get(arch, max(self.gpu_overhead.values()))
 
 
 @dataclass(frozen=True)
@@ -45,7 +53,7 @@ def choose(models: list[Model], machine: Machine, context: int, users: int = 1, 
     plans, missing = [], []
     for model in models:
         cache = users * kv_bytes(model, context, kv)
-        fixed = model.group_bytes.get("dense", 0) + cache + machine.gpu_overhead
+        fixed = model.group_bytes.get("dense", 0) + cache + machine.overhead(model.arch)
         if fixed > machine.vram:
             missing.append(fixed - machine.vram)
             continue
@@ -62,10 +70,10 @@ def choose(models: list[Model], machine: Machine, context: int, users: int = 1, 
 def ways(model: Model, machine: Machine, context: int, users: int = 1, kv: str = "q8_0") -> list[Plan]:
     """Every arrangement worth trying: layers of experts on the GPU, a GPU cache for the others, or both."""
     kv_size = users * kv_bytes(model, context, kv)
-    fixed = model.group_bytes.get("dense", 0) + kv_size + machine.gpu_overhead
+    fixed = model.group_bytes.get("dense", 0) + kv_size + machine.overhead(model.arch)
     free = machine.vram - fixed
     sizes, visits = model.expert_layer_bytes, model.visits
-    curve = PUBLISHED_HITS.get(model.arch, machine.hit_curve)
+    curve = machine.curve(model.arch)
 
     def plan(on_gpu, cache_mib=0, cpu_share=0.0):
         layers = tuple(i for i in sizes if i not in on_gpu)
@@ -73,7 +81,8 @@ def ways(model: Model, machine: Machine, context: int, users: int = 1, kv: str =
         other_ram = model.group_bytes.get("embedding", 0) + machine.engine_ram
         in_ram = min(1.0, max(0, machine.ram - other_ram) / outside) if outside else 1.0
         hits = hit_rate(curve, cache_mib * MIB / outside) * machine.cpu_shares[cpu_share] if cache_mib else None
-        work = work_per_token(model, layers, hits, cpu_share, in_ram)
+        # RAM is a second, larger cache: it keeps the experts that are used most, so few reads need the SSD
+        work = work_per_token(model, layers, hits, cpu_share, from_ssd=1 - hit_rate(curve, in_ram))
         return Plan(
             model=model,
             settings={
@@ -116,5 +125,5 @@ def _reason(on_gpu, cache_mib, cpu_share, on_ssd, has_cpu_layers) -> str:
     else:
         parts.append("the CPU computes the other experts")
     if on_ssd > 0:
-        parts.append(f"{on_ssd:.0%} of the experts outside the GPU do not fit in RAM and come from the SSD, which is slow")
+        parts.append(f"{on_ssd:.0%} of the experts outside the GPU do not fit in RAM; the least used ones are read from the SSD when needed")
     return "; ".join(parts)
