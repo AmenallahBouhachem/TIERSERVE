@@ -1,0 +1,61 @@
+# Two questions, on NVIDIA driver 621.47. Use a separate results folder:
+#   tierserve bench benchmarks/qwen4-driver-check.toml --results results/driver-621.47
+#
+# 1. Did the driver update from 566.14 change llama.cpp's speed? Strata needs the new driver, so the
+#    comparison has to use it too.
+# 2. What happens when the model does not fit in RAM? The first try of this suite ran one minute after
+#    Windows started, with 2 GB less free RAM, and fell from 25 to 8 tokens/s (results/after-restart).
+
+[model]
+path = "$TIERSERVE_DATA/models/qwen4/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
+ngram = "$TIERSERVE_DATA/models/qwen4/Qwen4-35B-A3B-ngram-Q8_0.gguf"
+
+[base]
+context = 4096
+kv = "q8_0"
+threads = 6
+spare_ram_gb = 0.5
+allow_ssd = true
+moe_cache_cpu_share = 0.5
+holdout = true
+
+[workload]
+kinds = ["chat", "code", "maths"]
+prompt_tokens = 200
+output_tokens = 96
+repetitions = 2
+
+[[run]]
+name = "2 GPU layers, 1074 MiB cache, CPU does half the misses"
+expert_layers_on_gpu = 2
+moe_cache_mib = 1074
+workload = { repetitions = 5 }
+
+[[run]]
+name = "llama.cpp chooses (--moe-cache-fit)"
+expert_layers_on_gpu = 40
+moe_cache_cpu_share = 0.0
+extra = ["--moe-cache-fit"]
+holdout = false
+
+# --- this setup needs 11.2 GB of RAM ---
+
+[[run]]
+name = "2 GPU layers, 1074 MiB cache, 0.5 GB short of RAM"
+expert_layers_on_gpu = 2
+moe_cache_mib = 1074
+free_ram_gb = 10.7
+
+[[run]]
+name = "2 GPU layers, 1074 MiB cache, 1.5 GB short of RAM"
+expert_layers_on_gpu = 2
+moe_cache_mib = 1074
+free_ram_gb = 9.7
+
+# --- the same free RAM, but fewer experts to keep there: this one needs 10.4 GB ---
+
+[[run]]
+name = "6 GPU layers, 306 MiB cache, with 10.7 GB free"
+expert_layers_on_gpu = 6
+moe_cache_mib = 306
+free_ram_gb = 10.7

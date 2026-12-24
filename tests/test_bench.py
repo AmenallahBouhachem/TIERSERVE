@@ -1,5 +1,6 @@
 import json
 import sys
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -208,6 +209,21 @@ def test_ram_rule_is_strict_unless_a_run_says_otherwise(tmp_path, suite, monkeyp
 def test_overflowing_to_the_ssd_needs_a_mapped_file(tmp_path, suite):
     with pytest.raises(ValueError, match="load_mode"):
         add(tmp_path / "suite.toml", 'allow_ssd = true\nload_mode = "none"\n')
+
+
+def test_a_run_can_imitate_a_pc_with_less_ram(tmp_path, suite, monkeypatch):
+    held, said = [], []
+    monkeypatch.setattr(runner, "hold_ram", lambda free: held.append(free) or nullcontext())
+    run_suite(suite, FakeEngine(), tmp_path / "raw", log_dir=tmp_path)
+    before = set((tmp_path / "raw").iterdir())
+    less = add(tmp_path / "suite.toml", "allow_ssd = true\nfree_ram_gb = 0.4\n")
+    run_suite(less, FakeEngine(), tmp_path / "raw", log_dir=tmp_path, say=said.append)
+    assert held == [0.4e9]
+    new = set((tmp_path / "raw").iterdir()) - before  # it does not count as the run with all the RAM
+    assert [json.loads(path.read_text())["free_ram_before_bytes"] for path in new] == [0.4e9]
+    assert any("0.1 GB short of RAM" in line for line in said)
+    with pytest.raises(ValueError, match="allow_ssd"):
+        add(tmp_path / "suite.toml", '[[run]]\nname = "x"\nfree_ram_gb = 0.4\n')
 
 
 def test_a_second_model_file_is_passed_to_the_engine(tmp_path, suite):

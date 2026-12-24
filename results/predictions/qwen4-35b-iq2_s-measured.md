@@ -49,6 +49,10 @@ do not damage the output. It is not a measure of how clever the model is.
 2. CPU and GPU sharing the work: it assumes that they overlap perfectly, and the main prediction depends on this the most.
 3. GPU speed: it was assumed, because one model is not enough to measure it. With two models it can be estimated.
 
+**Correction, 2026-12-24:** item 1 is wrong. The prediction assumed 11.8 GB of free RAM, but 12.7 GB was free, so every expert
+fitted in RAM in all of these runs and there was almost nothing to read again. A later run that really was short of RAM read
+72 MB per token from the SSD and fell to 8 tokens/s. See the [second outcome](qwen4-35b-iq2_s-second-measured.md).
+
 Items 2 and 3 are explanations still to be tested. A corrected formula will have seen these results, so its errors on them
 will not count as predictions.
 

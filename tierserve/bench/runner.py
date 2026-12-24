@@ -12,6 +12,7 @@ import sys
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,7 +24,7 @@ from tierserve.costmodel import place_experts
 from tierserve.engines.base import ENGINE_RAM, RAM_MARGIN, EngineError, EngineProcess, ensure_free_ram, free_ram
 from tierserve.engines.llamacpp import LlamaConfig, cpu_layers
 from tierserve.gguf_meta import Model, read_model
-from tierserve.hardware import gpu, profile
+from tierserve.hardware import gpu, hold_ram, profile
 
 WORKLOAD = {"kinds": ["chat", "code", "maths"], "prompt_tokens": 1000, "output_tokens": 128, "repetitions": 5, "users": 1}
 
@@ -37,6 +38,7 @@ class Run:
     trace: bool = False  # record which experts are used; this slows the engine down
     spare_ram: float = RAM_MARGIN  # bytes to leave free for the system
     allow_ssd: bool = False  # let weights that do not fit in RAM be read from the SSD, on purpose
+    free_ram: float | None = None  # bytes to leave free before the engine starts, to imitate a PC with less RAM
 
 
 @dataclass(frozen=True)
@@ -55,11 +57,14 @@ def load_suite(path) -> Suite:
         settings = {**data.get("base", {}), **entry}
         name, holdout, trace = settings.pop("name"), settings.pop("holdout", False), settings.pop("trace", False)
         spare, allow_ssd = settings.pop("spare_ram_gb", RAM_MARGIN / 1e9) * 1e9, settings.pop("allow_ssd", False)
+        free = settings.pop("free_ram_gb", None)
         workload = {**WORKLOAD, **data.get("workload", {}), **settings.pop("workload", {})}
         config = _config(model, files, settings)
         if allow_ssd and config.load_mode not in ("auto", "mmap"):
             raise ValueError(f"{name}: allow_ssd needs a load_mode that maps the file, not {config.load_mode!r}")
-        runs.append(Run(name, config, workload, holdout, trace, spare, allow_ssd))
+        if free and not allow_ssd:
+            raise ValueError(f"{name}: free_ram_gb needs allow_ssd = true, because the model may no longer fit")
+        runs.append(Run(name, config, workload, holdout, trace, spare, allow_ssd, free * 1e9 if free else None))
     names = [run.name for run in runs]
     if len(set(names)) != len(names):
         raise ValueError(f"{path}: every run needs its own name")
@@ -92,7 +97,7 @@ def run_suite(suite: Suite, engine, out_dir, log_dir, retry_failed=False, say=la
     out_dir.mkdir(parents=True, exist_ok=True)
     todo = []
     for run in suite.runs:
-        path = out_dir / f"{result_name(run.name, engine.name, engine.version, asdict(run.config), run.workload, run.trace)}.json"
+        path = out_dir / f"{result_name(run.name, engine.name, engine.version, asdict(run.config), run.workload, run.trace, run.free_ram)}.json"
         status = json.loads(path.read_text(encoding="utf-8"))["status"] if path.exists() else None
         if status == "ok" or (status == "failed" and not retry_failed):
             say(f"{run.name}: already done ({status})")
@@ -104,7 +109,8 @@ def run_suite(suite: Suite, engine, out_dir, log_dir, retry_failed=False, say=la
     shared = {"engine": engine.name, "engine_version": engine.version, "hardware": profile(), "model_sha256": _sha256(suite.model.source, log_dir)}
     for run, path in todo:
         cool_down()
-        say(f"{run.name}: running")
+        missing = ram_needed(suite.model, run.config) - (run.free_ram or free_ram())
+        say(f"{run.name}: running" + (f", {missing / 1e9:.1f} GB short of RAM, so the SSD will be used" if run.allow_ssd and missing > 0 else ""))
         result = {"name": run.name, **shared, **_measure(suite.model, run, engine, log_dir / f"{path.stem}.log")}
         partial = path.with_suffix(".partial")
         partial.write_text(json.dumps(result, indent=1), encoding="utf-8")
@@ -130,7 +136,8 @@ def _measure(model: Model, run: Run, engine, log_path) -> dict:
         result["trace_file"] = env["LLAMA_MOE_CACHE_TRACE"] = str(Path(log_path).with_suffix(".trace"))
     try:
         _check_ram(model, run)
-        with EngineProcess(result["command"], port, log_path, env) as process:
+        result["free_ram_before_bytes"] = run.free_ram or free_ram()
+        with hold_ram(run.free_ram) if run.free_ram else nullcontext(), EngineProcess(result["command"], port, log_path, env) as process:
             result["load_seconds"] = process.load_seconds
             answer = _ask(process, SANITY_PROMPT, 200)
             if SANITY_ANSWER not in answer.text:
@@ -231,11 +238,11 @@ def _stay_awake() -> None:
         ctypes.windll.kernel32.SetThreadExecutionState(continuous | system_required)
 
 
-def result_name(name: str, engine: str, version: str, config: dict, workload: dict, trace: bool = False) -> str:
+def result_name(name: str, engine: str, version: str, config: dict, workload: dict, trace: bool = False, free_ram: float | None = None) -> str:
     """The same settings always give the same file name, wherever the model files are stored."""
     settings = {key: [_base_name(v) for v in value] if key == "extra" else _base_name(value) for key, value in config.items()}
     workload = {key: value for key, value in workload.items() if (key, value) != ("users", 1)}
-    identity = json.dumps([engine, version, settings, workload, trace], sort_keys=True)
+    identity = json.dumps([engine, version, settings, workload, trace, *([free_ram] if free_ram else [])], sort_keys=True)
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return f"{slug}-{hashlib.sha256(identity.encode()).hexdigest()[:10]}"
 

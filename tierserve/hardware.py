@@ -6,8 +6,10 @@ import platform
 import random
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import numpy as np
 import psutil
@@ -35,7 +37,10 @@ def gpu() -> dict | None:
         return None
     values = dict(zip(GPU_FIELDS, (v.strip() for v in out.splitlines()[0].split(","))))
     for key in values.keys() - {"name", "driver"}:
-        values[key] = int(values[key]) if values[key].isdigit() else None
+        try:
+            values[key] = round(float(values[key]))  # newer drivers write the temperature with decimals
+        except ValueError:
+            values[key] = None
     return values
 
 
@@ -68,6 +73,25 @@ def ram_bandwidth(seconds=1.0, block=128 << 20, threads=None) -> float:
         started = time.perf_counter()
         total = sum(pool.map(read, blocks))
         return total / (time.perf_counter() - started)
+
+
+@contextmanager
+def hold_ram(free: float):
+    """Occupy RAM until only `free` bytes are left, to see how an engine behaves on a smaller PC. Yields the bytes held."""
+    size = max(0, int(psutil.virtual_memory().available - free))
+    block, done = np.ones(size // 8), threading.Event()
+
+    def keep_in_use():  # otherwise Windows would move the block to the page file
+        while not done.wait(0.5):
+            block[::512] += 1
+
+    keeper = threading.Thread(target=keep_in_use, daemon=True)
+    keeper.start()
+    try:
+        yield block.nbytes
+    finally:
+        done.set()
+        keeper.join()
 
 
 def ssd_bandwidth(path, seconds=1.0, block=1 << 20, threads=4) -> float:
