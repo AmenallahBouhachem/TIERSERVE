@@ -136,11 +136,15 @@ def test_an_unknown_model_uses_the_points_of_all_known_models(model):
     assert mixed.overhead("a") == 5 and mixed.overhead("toy") == 7  # the largest is the safe choice
 
 
-def test_ram_works_like_a_second_cache(model):
-    """With 80% of the experts in RAM, far fewer than 20% of the reads need the SSD."""
-    short = ways(model, machine(vram=100, ram=250), context=10)[0]
-    assert short.ssd_share == pytest.approx(0.2, abs=0.01)
-    all_in_ram = ways(model, machine(vram=100), context=10)[0]
-    extra = 1 / short.tokens_per_second - 1 / all_in_ram.tokens_per_second
-    reads = 250 * MIB  # half the experts of each layer, and the middle layer runs 3 times
-    assert 0 < extra * SPEEDS.ssd < 0.05 * reads
+def test_a_little_too_little_ram_is_as_slow_as_a_lot(model):
+    """Measured with Qwen4-35B: 0.5 GB short gave 8.4 tokens/s, 1.5 GB short 7.6, and enough RAM 23.4."""
+    enough, short, very_short = (ways(model, machine(vram=100, ram=ram), context=10)[0] for ram in (311, 305, 200))
+    assert enough.ssd_share == 0 and 0 < short.ssd_share < very_short.ssd_share
+    assert short.tokens_per_second == very_short.tokens_per_second < enough.tokens_per_second / 2
+
+
+def test_prefers_a_smaller_cache_when_that_saves_the_ram_it_needs(model):
+    roomy = choose([model], machine(vram=200), context=10)
+    tight = choose([model], machine(vram=200, ram=260), context=10)
+    assert len(roomy.settings["cpu_layers"]) == 3 and len(tight.settings["cpu_layers"]) == 2
+    assert tight.settings["moe_cache_mib"] < roomy.settings["moe_cache_mib"]

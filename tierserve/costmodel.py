@@ -71,13 +71,15 @@ def dense_bytes_per_token(model: Model) -> float:
     return sum(size * (visits[layer] if layer is not None else 1) for layer, size in model.dense_layer_bytes.items())
 
 
-def work_per_token(model: Model, cpu_layers, hit_rate=None, cpu_share=0.0, from_ssd=0.0) -> Work:
+def work_per_token(model: Model, cpu_layers, hit_rate=None, cpu_share=0.0, fits_in_ram=True) -> Work:
     """Work for one token.
 
     cpu_layers: layers whose experts live in RAM.
     hit_rate:   share of their reads found in the GPU expert cache; None means there is no cache.
     cpu_share:  share of the cache misses that the CPU computes; the others are uploaded.
-    from_ssd:   share of the reads whose expert is not in RAM.
+    fits_in_ram: if not, count every read that misses the GPU cache as an SSD read. Layers are used in the same
+                order for every token, so the system keeps dropping the experts that are needed next. Being 0.5 GB
+                short is therefore nearly as slow as 1.5 GB (measured, see results/driver-621.47).
     """
     sizes, visits, used = model.expert_layer_bytes, model.visits, model.n_expert_used / model.n_expert
     reads = sum(visits[i] * sizes[i] for i in cpu_layers) * used
@@ -88,7 +90,7 @@ def work_per_token(model: Model, cpu_layers, hit_rate=None, cpu_share=0.0, from_
         gpu_alone=expert_bytes_per_token(model) - reads + dense_bytes_per_token(model),
         gpu_shared=reads - cpu,
         upload=missed - cpu,
-        ssd=min(missed, reads * from_ssd),
+        ssd=0.0 if fits_in_ram else missed,
     )
 
 

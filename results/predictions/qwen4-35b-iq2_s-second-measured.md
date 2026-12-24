@@ -31,19 +31,31 @@ The planner's choice is 56% faster than the settings llama.cpp chooses by itself
 - Everything was measured on one PC with one GPU.
 - **It says nothing about a PC that is short of RAM.** 13.1 GB was free here, so every expert fitted in RAM.
 
-## Correction: too little RAM is far worse than the formula says
+## Correction: too little RAM is a cliff
 
-The formula treats RAM as a second cache and expects few SSD reads when some experts do not fit. That part was never tested by
-the two predictions. It was tested by accident on the same day: the planner's choice was run again one minute after Windows had
-started, with 11.0 GB free instead of 13.1 GB. The model then lacked about 2.5 GB of RAM.
+The formula used for this prediction treated RAM as a second cache and expected few SSD reads when some experts do not fit.
+The two predictions never tested that part. An accident did: a run started one minute after Windows, when less RAM was free,
+fell to 8.4 tokens/s. A controlled test followed on the same day (`benchmarks/qwen4-driver-check.toml`, results in
+`results/driver-621.47`). It starts the same setup with less and less free RAM:
 
-| | Enough RAM | About 2.5 GB short |
-|---|---|---|
-| Speed | 25.0 tok/s | 8.4 tok/s |
-| First token | 3.1 s | 8.5 s |
-| Read from the SSD, per token written | 0.2 MB | 72 MB (formula: under 10 MB) |
+| Setup | Free RAM | Needed | Measured tok/s | First token | SSD read per token written |
+|---|---|---|---|---|---|
+| 2 GPU layers, 1074 MiB cache | 11.5 GB | 11.2 GB | 23.4 | 3.3 s | 1 MB |
+| the same | 10.7 GB | 11.2 GB | 8.4 | 8.4 s | 74 MB |
+| the same | 9.7 GB | 11.2 GB | 7.6 | 9.6 s | 81 MB |
+| 6 GPU layers, 306 MiB cache | 10.7 GB | 10.4 GB | 19.0 | 3.7 s | 3 MB |
 
-The graphics driver was also updated between the two runs, so this comparison is not clean. A controlled test is prepared in
-`benchmarks/qwen4-driver-check.toml`. Until the formula is corrected, the predicted speeds only hold when every expert fits in RAM.
+The CPU does half of the cache misses in all four.
+
+- **Being 0.5 GB short costs 64% of the speed**, and being 1.5 GB short is only a little worse.
+- **The best setup depends on the free RAM.** With 10.7 GB free, the setup that puts more layers on the GPU is 2.3 times faster
+  than the one that wins when RAM is plentiful.
+- The planner now follows a simple rule: if the experts do not fit in RAM, every cache miss is read from the SSD. Nothing was
+  fitted for it; the SSD's speed was measured separately. For the three runs that were short of RAM, including the accident, it
+  is 2% to 11% too slow. The old formula was about 200% too fast.
+- With enough RAM, the corrected planner chooses the 1426 MiB cache, which is the fastest setup measured here.
+
+The graphics driver was updated from 566.14 to 621.47 before these runs. llama.cpp's own choice ran at 16.2 tokens/s, against 16.0
+before, so the driver made no clear difference.
 
 To redo the table and the chart: `tierserve check results/predictions/qwen4-35b-iq2_s-second.json --limit 10 --plot results/predictions/qwen4-35b-iq2_s-second-measured.svg`

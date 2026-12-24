@@ -108,9 +108,10 @@ def test_cache_misses_are_uploaded_or_left_to_the_cpu(model):
     assert (work.gpu_alone, work.gpu_shared) == (dense_bytes_per_token(model), 0.875 * 2560)
 
 
-def test_some_experts_are_read_from_the_ssd_but_never_those_in_the_gpu_cache(model):
-    assert work_per_token(model, (0, 1, 2), from_ssd=0.1).ssd == pytest.approx(0.1 * 2560)
-    assert work_per_token(model, (0, 1, 2), hit_rate=0.75, from_ssd=0.4).ssd == pytest.approx(0.25 * 2560)
+def test_without_enough_ram_every_cache_miss_is_read_from_the_ssd(model):
+    assert work_per_token(model, (0, 1, 2), hit_rate=0.75).ssd == 0
+    assert work_per_token(model, (0, 1, 2), fits_in_ram=False).ssd == 2560
+    assert work_per_token(model, (0, 1, 2), hit_rate=0.75, fits_in_ram=False).ssd == pytest.approx(0.25 * 2560)
 
 
 def test_seconds_per_token_adds_every_part():

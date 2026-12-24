@@ -81,8 +81,7 @@ def ways(model: Model, machine: Machine, context: int, users: int = 1, kv: str =
         other_ram = model.group_bytes.get("embedding", 0) + machine.engine_ram
         in_ram = min(1.0, max(0, machine.ram - other_ram) / outside) if outside else 1.0
         hits = hit_rate(curve, cache_mib * MIB / outside) * machine.cpu_shares[cpu_share] if cache_mib else None
-        # RAM is a second, larger cache: it keeps the experts that are used most, so few reads need the SSD
-        work = work_per_token(model, layers, hits, cpu_share, from_ssd=1 - hit_rate(curve, in_ram))
+        work = work_per_token(model, layers, hits, cpu_share, fits_in_ram=in_ram == 1)
         return Plan(
             model=model,
             settings={
@@ -125,5 +124,5 @@ def _reason(on_gpu, cache_mib, cpu_share, on_ssd, has_cpu_layers) -> str:
     else:
         parts.append("the CPU computes the other experts")
     if on_ssd > 0:
-        parts.append(f"{on_ssd:.0%} of the experts outside the GPU do not fit in RAM; the least used ones are read from the SSD when needed")
+        parts.append(f"{on_ssd:.0%} of the experts outside the GPU do not fit in RAM, so experts are read from the SSD all the time: free more RAM if you can")
     return "; ".join(parts)
