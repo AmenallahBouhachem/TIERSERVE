@@ -4,7 +4,7 @@ import json
 import statistics
 from pathlib import Path
 
-HEADER = "| Configuration | Decode tok/s | Prompt tok/s | First token s | GPU memory GiB | Cache hits | SSD read GB |"
+HEADER = "| Configuration | Decode tok/s | Prompt tok/s | First token s | GPU memory GiB | RAM held GB | Cache hits | SSD read GB |"
 
 
 def load(folder) -> list[dict]:
@@ -14,10 +14,10 @@ def load(folder) -> list[dict]:
 
 def table(folder) -> str:
     """Median (lowest-highest) over all measured requests of each configuration."""
-    rows = [HEADER, "|---" * 7 + "|"]
+    rows = [HEADER, "|---" * 8 + "|"]
     for run in load(folder):
         if run["status"] != "ok":
-            rows.append(f"| {run['name']} | failed: {' '.join(run['error'].split())[:120]} | | | | | |")
+            rows.append(f"| {run['name']} | failed: {' '.join(run['error'].split())[:120]} | | | | | | |")
             continue
         used = run["memory"]["gpu_used_mib"]
         log = run["engine_log"]
@@ -28,6 +28,7 @@ def table(folder) -> str:
             _spread(run, "prompt_tps"),
             _spread(run, "ttft_seconds"),
             f"{used / 1024:.1f}" if used is not None else "",
+            f"{run['memory']['process_rss_bytes'] / 1e9:.1f}",
             f"{log['cache_hits'] / looked_up:.0%}" if looked_up else "",
             f"{run['disk_read_bytes'] / 1e9:.1f}",
         ]

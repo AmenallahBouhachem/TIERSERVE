@@ -75,8 +75,12 @@ def check(args) -> None:
     if not found:
         raise ValueError("none of the predicted configurations has been measured yet")
     for row in found:
-        print(f"{'* ' if row['best'] else '  '}{row['name']:44} predicted {row['predicted_tps']:5.1f}  measured {row['measured_tps']:5.1f}  {row['error']:+.0%}")
+        print(f"{'* ' if row['best'] else '  '}{row['name']:54} predicted {row['predicted_tps']:5.1f}  measured {row['measured_tps']:5.1f}  {row['error']:+.1%}")
     print("* the main prediction")
+    if args.plot:
+        from tierserve.bench.plots import prediction_chart
+
+        Path(args.plot).write_text(prediction_chart(found), encoding="utf-8", newline="\n")
 
 
 def _engine(folder):
@@ -215,6 +219,7 @@ def main(argv=None) -> int:
     p = commands.add_parser("check", help="compare a saved prediction with the measurements")
     p.add_argument("prediction")
     p.add_argument("--results", default="results/raw")
+    p.add_argument("--plot", help="also draw the comparison, as an SVG file")
     p.set_defaults(run=check)
 
     p = commands.add_parser("report", help="print the results table")

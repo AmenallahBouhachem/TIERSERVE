@@ -55,6 +55,12 @@ class FakeEngine:
         return {}
 
 
+@pytest.fixture(autouse=True)
+def plenty_of_ram(monkeypatch):
+    """The result must not depend on what else is running on the PC."""
+    monkeypatch.setattr("tierserve.engines.base.free_ram", lambda: 64_000_000_000)
+
+
 @pytest.fixture
 def suite(tmp_path):
     (tmp_path / "m.gguf").write_bytes(looped_model())
@@ -223,3 +229,4 @@ def test_report_shows_median_spread_and_failures(suite, tmp_path):
     text = table(tmp_path / "raw")
     assert "| looped layers first | 500.0 (500.0-500.0) |" in text
     assert "| all in RAM | failed" in text
+    assert len({line.count("|") for line in text.splitlines()}) == 1  # every row has every column
