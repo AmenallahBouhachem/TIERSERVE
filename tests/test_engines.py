@@ -1,4 +1,3 @@
-import socket
 import sys
 
 import psutil
@@ -6,14 +5,8 @@ import pytest
 
 from tierserve.client import chat
 from tierserve.engines import base
-from tierserve.engines.base import EngineError, EngineProcess, ensure_free_ram
+from tierserve.engines.base import EngineError, EngineProcess, ensure_free_ram, free_port
 from tierserve.engines.llamacpp import LlamaConfig, cpu_layers, parse_log
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def fake(tmp_path, *args, timeout=15):

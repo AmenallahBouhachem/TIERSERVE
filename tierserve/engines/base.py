@@ -24,6 +24,12 @@ def free_ram() -> int:
     return psutil.virtual_memory().available
 
 
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 def ensure_free_ram(needed: int, margin: int = RAM_MARGIN) -> None:
     """Refuse to start a model that would push the PC into swapping."""
     missing = needed + margin - free_ram()
@@ -53,6 +59,14 @@ class EngineProcess:
     @property
     def pid(self) -> int:
         return self._process.pid
+
+    @property
+    def running(self) -> bool:
+        return self._process is not None and self._process.poll() is None
+
+    @property
+    def exit_code(self) -> int | None:
+        return self._process.poll() if self._process else None
 
     def start(self):
         with socket.socket() as s:
@@ -91,7 +105,7 @@ class EngineProcess:
 
     def stop(self, patience=20):
         """Ask politely first: llama.cpp writes its cache statistics when it exits normally."""
-        if self._process is None or self._process.poll() is not None:
+        if not self.running:
             return
         try:
             children = psutil.Process(self._process.pid).children(recursive=True)
@@ -99,7 +113,7 @@ class EngineProcess:
             children = []
         try:
             self._process.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT)
-            self._process.wait(patience)
+            self._process.wait(patience if self.load_seconds is not None else 1)  # still loading: nothing to write
         except (subprocess.TimeoutExpired, OSError):
             self._process.kill()
             self._process.wait(10)

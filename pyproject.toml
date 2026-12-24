@@ -5,13 +5,13 @@ description = "Predict how fast a PC will run a mixture-of-experts model split a
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-dependencies = ["httpx>=0.27", "numpy>=2", "psutil>=6"]
+dependencies = ["fastapi>=0.115", "httpx>=0.27", "numpy>=2", "prometheus-client>=0.21", "psutil>=6", "uvicorn>=0.32"]
 
 [project.scripts]
 tierserve = "tierserve.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-xdist>=3"]
+dev = ["openai>=1.50", "pytest>=8", "pytest-xdist>=3"]
 
 [build-system]
 requires = ["hatchling"]

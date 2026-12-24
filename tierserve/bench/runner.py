@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import re
-import socket
 import sys
 import time
 import tomllib
@@ -21,7 +20,7 @@ from tierserve.bench.quality import grade, make_questions, score
 from tierserve.bench.workloads import SANITY_ANSWER, SANITY_PROMPT, make_prompt
 from tierserve.client import chat
 from tierserve.costmodel import place_experts
-from tierserve.engines.base import ENGINE_RAM, RAM_MARGIN, EngineError, EngineProcess, ensure_free_ram, free_ram
+from tierserve.engines.base import ENGINE_RAM, RAM_MARGIN, EngineError, EngineProcess, ensure_free_ram, free_port, free_ram
 from tierserve.engines.llamacpp import LlamaConfig, cpu_layers
 from tierserve.engines.strata import StrataConfig
 from tierserve.gguf_meta import Model, read_model
@@ -129,7 +128,7 @@ def run_suite(suite: Suite, engine, out_dir, log_dir, retry_failed=False, say=la
 
 
 def _measure(model: Model, run: Run, engine, log_path) -> dict:
-    port = _free_port()
+    port = free_port()
     result = {
         "status": "failed",
         "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -145,9 +144,9 @@ def _measure(model: Model, run: Run, engine, log_path) -> dict:
     if run.trace:
         result["trace_file"] = env["LLAMA_MOE_CACHE_TRACE"] = str(Path(log_path).with_suffix(".trace"))
     try:
-        _check_ram(model, run)
+        check_ram(model, run)
         result["free_ram_before_bytes"] = run.free_ram or free_ram()
-        with hold_ram(run.free_ram) if run.free_ram else nullcontext(), _start(engine, result["command"], port, log_path, env) as process:
+        with hold_ram(run.free_ram) if run.free_ram else nullcontext(), engine_process(engine, result["command"], port, log_path, env) as process:
             result["load_seconds"] = process.load_seconds
             answer = _ask(process, SANITY_PROMPT, 200)
             if SANITY_ANSWER not in answer.text:
@@ -180,10 +179,10 @@ def run_quality(suite: Suite, name: str, engine, n: int, log_dir) -> dict:
     run = next((run for run in suite.runs if run.name == name), None)
     if run is None:
         raise ValueError(f"no run called {name!r} in this suite")
-    _check_ram(suite.model, run)
+    check_ram(suite.model, run)
     _stay_awake()
-    port, rows = _free_port(), []
-    with _start(engine, engine.command(run.config, port), port, Path(log_dir) / "quality.log", engine.env) as process:
+    port, rows = free_port(), []
+    with engine_process(engine, engine.command(run.config, port), port, Path(log_dir) / "quality.log", engine.env) as process:
         for question in make_questions(n):
             cool_down(82, 60)
             answer = _ask(process, question.prompt, 400)
@@ -191,11 +190,11 @@ def run_quality(suite: Suite, name: str, engine, n: int, log_dir) -> dict:
     return {"name": name, "config": asdict(run.config), "engine_version": engine.version, **score(rows), "rows": rows}
 
 
-def _start(engine, command, port, log_path, env) -> EngineProcess:
+def engine_process(engine, command, port, log_path, env) -> EngineProcess:
     return EngineProcess(command, port, log_path, env, cwd=getattr(engine, "cwd", None))
 
 
-def _check_ram(model: Model, run: Run) -> None:
+def check_ram(model: Model, run: Run) -> None:
     # a mapped file does not need to fit: Windows reads the missing parts from the SSD again
     needed = ENGINE_RAM if run.allow_ssd else ram_needed(model, run.config)
     ensure_free_ram(needed, run.spare_ram)
@@ -263,12 +262,6 @@ def result_name(name: str, engine: str, version: str, config: dict, workload: di
 
 def _base_name(value):
     return re.split(r"[\\/]", value)[-1] if isinstance(value, str) else value
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def _sha256(path, cache_dir) -> str:

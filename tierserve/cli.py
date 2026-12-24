@@ -1,15 +1,21 @@
-"""Command line: tierserve inspect | memory | profile | bench | report | experts | calibrate | plan | check | quality"""
+"""Command line: tierserve inspect | memory | plan | serve | profile | bench | report | experts | calibrate | check | quality"""
 
 import argparse
 import json
 import math
 import os
+import re
+import signal
+import socket
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import psutil
+
 from tierserve.costmodel import KV_BYTES, POLICIES, expert_bytes_per_token, plan_memory, ram_speed_ceiling
-from tierserve.engines.base import EngineError
+from tierserve.engines.base import RAM_MARGIN, EngineError
 from tierserve.gguf_meta import GGUFError, read_model
 from tierserve.planner import CannotRun
 
@@ -132,11 +138,12 @@ def calibrate_speeds(args) -> None:
             print(f"  {run['model']:10} {run['name']:54} predicted {run['predicted_tps']:5.1f}  measured {run['measured_tps']:5.1f}  {run['error']:+.0%}")
 
 
-def plan(args) -> None:
+def _best_plan(args):
+    """The planner's choice for this PC, the machine it assumed, and the calibration."""
     from tierserve.costmodel import Speeds
-    from tierserve.engines.base import ENGINE_RAM, RAM_MARGIN, VRAM_MARGIN, free_ram
+    from tierserve.engines.base import ENGINE_RAM, VRAM_MARGIN, free_ram
     from tierserve.hardware import gpu
-    from tierserve.planner import Machine, choose, ways
+    from tierserve.planner import Machine, choose
 
     known = json.loads(Path(args.calibration).read_text(encoding="utf-8"))
     card = gpu()
@@ -144,7 +151,7 @@ def plan(args) -> None:
         raise ValueError("no NVIDIA card found; give its free memory with --vram")
     machine = Machine(
         vram=int(args.vram * GIB) if args.vram else card["free_mib"] * 2**20 - VRAM_MARGIN,
-        ram=int(args.ram * GIB) if args.ram else free_ram() - RAM_MARGIN,
+        ram=int(args.ram * GIB) if args.ram else free_ram() - int(args.spare_ram * GB),
         gpu_overhead={arch: int(mib * 2**20) for arch, mib in known["gpu_overhead_mib"].items()},
         engine_ram=ENGINE_RAM,
         speeds=Speeds(**known["speeds"]),
@@ -153,11 +160,40 @@ def plan(args) -> None:
     )
     models = [read_model(os.path.expandvars(source), cache_dir=Path(os.environ["TIERSERVE_DATA"]) / "headers") for source in args.model]
     best = choose(models, machine, args.context, args.users, args.kv, args.prefer)
-    print(f"{best.model.source.rsplit('/', 1)[-1]}: about {best.tokens_per_second:.0f} tokens/s for one conversation, without drafting")
+    _show(best, machine)
+    measured_on = known["hardware"]["gpu"]["name"]
+    if args.vram or card["name"] != measured_on:  # --vram means that the plan is for another PC
+        print(f"  note     speeds were measured on a PC with a {measured_on}; on another PC the speed is only a rough guess, and usually")
+        print("           too low on a faster card. Run a benchmark suite and `tierserve calibrate` to measure yours.")
+    return best, machine, known
+
+
+def _show(best, machine) -> None:
+    name = re.split(r"[\\/]", best.model.source)[-1]
+    print(f"{name}: about {best.tokens_per_second:.0f} tokens/s for one conversation, without drafting")
     print(f"  why      {best.reason}")
     print(f"  GPU      {best.vram / GIB:.1f} of {machine.vram / GIB:.1f} GiB")
     print(f"  RAM      {best.ram / GIB:.1f} of {machine.ram / GIB:.1f} GiB that can be used")
-    print(f"  settings {best.settings}")
+
+
+def _llama_config(best, extra=()):
+    from tierserve.engines.llamacpp import LlamaConfig
+
+    source = best.model.source
+    model = source if Path(source).is_file() else source.rsplit("/", 1)[-1]  # not downloaded yet
+    return LlamaConfig(model, **best.settings, threads=psutil.cpu_count(logical=False) or 4, extra=extra)
+
+
+def _as_typed(command) -> str:
+    """The same text works in PowerShell, cmd and a Linux shell."""
+    return " ".join(word if re.fullmatch(r"[\w.,:/=-]+", word) else f'"{word}"' for word in command)
+
+
+def plan(args) -> None:
+    from tierserve.planner import ways
+
+    best, machine, known = _best_plan(args)
+    print(f"  command  {_as_typed(_llama_config(best).command('llama-server', 8080))}")
     if args.save:
         record = {
             "predicted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -173,8 +209,85 @@ def plan(args) -> None:
         print(f"  saved to {args.save}")
 
 
+def serve(args) -> None:
+    import uvicorn
+
+    from tierserve.bench.runner import check_ram, engine_process
+    from tierserve.client import chat
+    from tierserve.engines.base import free_port
+    from tierserve.gateway import create_app
+    from tierserve.supervisor import Supervisor
+
+    with socket.socket() as s:  # before the model takes half a minute to load
+        if s.connect_ex((args.host, args.port)) == 0:
+            raise EngineError(f"port {args.port} is already in use; choose another with --port")
+    model, run, engine = _named_run(args) if args.run_name else _planned_run(args)
+    users, name = run.config.parallel, Path(run.config.model).stem
+
+    def make():
+        check_ram(model, run)
+        port = free_port()
+        return engine_process(engine, engine.command(run.config, port), port, Path(os.environ["TIERSERVE_DATA"]) / "logs/serve.log", engine.env)
+
+    def say(text):
+        print(f"{datetime.now():%H:%M:%S} {text}", flush=True)
+
+    def leave(*_):
+        raise KeyboardInterrupt
+
+    for other in {"SIGTERM", "SIGBREAK"} & set(dir(signal)):  # they would end this program at once and leave the engine running
+        signal.signal(getattr(signal, other), leave)
+    say(f"loading {name} with {engine.name}")
+    started = time.perf_counter()
+    try:
+        with Supervisor(make, say=say) as supervisor:
+            # a mapped model is only read from the disk when it is used: do that before the first user comes
+            chat(supervisor.url, [{"role": "user", "content": "What is 17 * 23?"}], max_tokens=16)
+            say(f"ready after {time.perf_counter() - started:.0f} s: http://{args.host}:{args.port}/v1 (users {users}, queue {args.queue}); Ctrl+C stops it")
+            uvicorn.run(create_app(supervisor, name, users, args.queue), host=args.host, port=args.port, log_level="warning", timeout_graceful_shutdown=5)
+    except KeyboardInterrupt:
+        pass
+    say("stopped")
+
+
+def _planned_run(args):
+    from tierserve.bench.runner import Run
+
+    if len(args.model) > 1 or not Path(os.path.expandvars(args.model[0])).is_file():
+        raise ValueError("serve needs one model file on this PC; `tierserve plan` can compare models before you download one")
+    best, _, _ = _best_plan(args)
+    if best.ssd_share and not args.allow_ssd:
+        raise EngineError("the experts do not fit in RAM, so this would be slow; free some RAM, or accept it with --allow-ssd")
+    extra = ("--ple", os.path.expandvars(args.ngram)) if args.ngram else ()
+    # planning took a moment: do not refuse because of a few megabytes
+    return best.model, Run("serve", _llama_config(best, extra), {}, spare_ram=(args.spare_ram - 0.2) * GB, allow_ssd=args.allow_ssd), _engine(args.engine, "llama.cpp")
+
+
+def _named_run(args):
+    """A run of a benchmark suite, so that what was measured can also be served, with either engine."""
+    from tierserve.bench.runner import load_suite
+
+    suite = load_suite(args.model[0])
+    run = next((run for run in suite.runs if run.name == args.run_name), None)
+    if run is None:
+        raise ValueError(f"no run called {args.run_name!r} in this suite; it has {', '.join(repr(run.name) for run in suite.runs)}")
+    return suite.model, run, _engine(args.engine, suite.engine)
+
+
 def _describe(plan) -> dict:
     return {key: getattr(plan, key) for key in ("settings", "tokens_per_second", "vram", "ram", "ssd_share", "reason")}
+
+
+def _planning_options(p, model_help) -> None:
+    p.add_argument("model", nargs="+", help=model_help)
+    p.add_argument("--context", type=int, default=4096)
+    p.add_argument("--users", type=int, default=1)
+    p.add_argument("--kv", choices=KV_BYTES, default="q8_0")
+    p.add_argument("--prefer", choices=("speed", "quality"), default="speed")
+    p.add_argument("--vram", type=float, help="GiB (default: what is free now)")
+    p.add_argument("--ram", type=float, help="GiB the model may use (default: what is free now, less --spare-ram)")
+    p.add_argument("--spare-ram", type=float, default=RAM_MARGIN / GB, help="GB to leave free for other programs (default: 1.5)")
+    p.add_argument("--calibration", default="results/calibration.json")
 
 
 def _newest(folder: Path, pattern: str) -> Path:
@@ -245,16 +358,20 @@ def main(argv=None) -> int:
     p.set_defaults(run=calibrate_speeds)
 
     p = commands.add_parser("plan", help="choose settings and predict speed, before downloading a model")
-    p.add_argument("model", nargs="+", help=model_help + "; several builds can be compared")
-    p.add_argument("--context", type=int, default=4096)
-    p.add_argument("--users", type=int, default=1)
-    p.add_argument("--kv", choices=KV_BYTES, default="q8_0")
-    p.add_argument("--prefer", choices=("speed", "quality"), default="speed")
-    p.add_argument("--vram", type=float, help="GiB (default: what is free now)")
-    p.add_argument("--ram", type=float, help="GiB the model may use (default: what is free now, less a margin)")
-    p.add_argument("--calibration", default="results/calibration.json")
+    _planning_options(p, model_help + "; several builds can be compared")
     p.add_argument("--save", help="write the prediction to a file, to compare it with a measurement later")
     p.set_defaults(run=plan)
+
+    p = commands.add_parser("serve", help="choose settings, start the engine and answer on an OpenAI-compatible address")
+    _planning_options(p, "a model file on this PC, or a benchmark suite together with --run")
+    p.add_argument("--run", dest="run_name", help="serve this run of a suite instead of planning")
+    p.add_argument("--ngram", help="the model's n-gram table, if it has one (Qwen4)")
+    p.add_argument("--allow-ssd", action="store_true", help="start even if the experts do not fit in RAM")
+    p.add_argument("--queue", type=int, default=8, help="requests that may wait; more get a 'busy' error (default: 8)")
+    p.add_argument("--host", default="127.0.0.1", help="there is no password: keep the default unless you trust the network")
+    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--engine", help="folder of the engine (default: the newest in $TIERSERVE_DATA)")
+    p.set_defaults(run=serve)
 
     args = parser.parse_args(argv)
     try:

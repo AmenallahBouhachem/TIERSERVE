@@ -59,7 +59,7 @@ def choose(models: list[Model], machine: Machine, context: int, users: int = 1, 
             continue
         plans.append(max(ways(model, machine, context, users, kv), key=lambda plan: plan.tokens_per_second))
     if not plans:
-        raise CannotRun(f"needs {min(missing) / GIB:.2f} GiB more GPU memory, even with every expert in RAM; try a shorter context")
+        raise CannotRun(f"needs {min(missing) / GIB:.2f} GiB more GPU memory, even with every expert in RAM; try a shorter context, or close programs that use the GPU")
     if prefer == "quality":
         in_memory = [plan for plan in plans if not plan.ssd_share]
         if in_memory:
@@ -117,7 +117,7 @@ def _reason(on_gpu, cache_mib, cpu_share, on_ssd, has_cpu_layers) -> str:
         return "the whole model fits in GPU memory"
     parts = []
     if on_gpu:
-        parts.append(f"{on_gpu} layers of experts on the GPU, chosen by how often they run")
+        parts.append(f"{on_gpu} layer{'s' if on_gpu > 1 else ''} of experts on the GPU, chosen by how often they run")
     if cache_mib:
         parts.append(f"a {cache_mib} MiB GPU cache for the most used {'of the other ' if on_gpu else ''}experts")
         parts.append(f"the CPU computes {cpu_share:.0%} of the misses" if cpu_share else "misses are copied to the GPU")
