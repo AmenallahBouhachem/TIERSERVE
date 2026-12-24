@@ -23,6 +23,7 @@ from tierserve.client import chat
 from tierserve.costmodel import place_experts
 from tierserve.engines.base import ENGINE_RAM, RAM_MARGIN, EngineError, EngineProcess, ensure_free_ram, free_ram
 from tierserve.engines.llamacpp import LlamaConfig, cpu_layers
+from tierserve.engines.strata import StrataConfig
 from tierserve.gguf_meta import Model, read_model
 from tierserve.hardware import gpu, hold_ram, profile
 
@@ -45,13 +46,14 @@ class Run:
 class Suite:
     model: Model
     runs: list[Run]
+    engine: str = "llama.cpp"
 
 
 def load_suite(path) -> Suite:
     """Read a TOML suite: [model], [base] and [workload] shared by all, then one [[run]] per configuration."""
     data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     files = {key: os.path.expandvars(value) for key, value in data["model"].items()}
-    model = read_model(files["path"])
+    model, engine = read_model(files["path"]), data.get("engine", "llama.cpp")
     runs = []
     for entry in data["run"]:
         settings = {**data.get("base", {}), **entry}
@@ -59,7 +61,7 @@ def load_suite(path) -> Suite:
         spare, allow_ssd = settings.pop("spare_ram_gb", RAM_MARGIN / 1e9) * 1e9, settings.pop("allow_ssd", False)
         free = settings.pop("free_ram_gb", None)
         workload = {**WORKLOAD, **data.get("workload", {}), **settings.pop("workload", {})}
-        config = _config(model, files, settings)
+        config = _strata_config(files, settings) if engine == "strata" else _config(model, files, settings)
         if allow_ssd and config.load_mode not in ("auto", "mmap"):
             raise ValueError(f"{name}: allow_ssd needs a load_mode that maps the file, not {config.load_mode!r}")
         if free and not allow_ssd:
@@ -68,7 +70,7 @@ def load_suite(path) -> Suite:
     names = [run.name for run in runs]
     if len(set(names)) != len(names):
         raise ValueError(f"{path}: every run needs its own name")
-    return Suite(model, runs)
+    return Suite(model, runs, engine)
 
 
 def _config(model, files, settings) -> LlamaConfig:
@@ -85,11 +87,19 @@ def _config(model, files, settings) -> LlamaConfig:
         settings["extra"] = ["--ple", files["ngram"], *settings.get("extra", [])]
     if settings.pop("draft", False):
         settings["draft"] = files["draft"]
-    unknown = settings.keys() - {f.name for f in fields(LlamaConfig)}
-    if unknown:
-        raise ValueError(f"unknown settings: {', '.join(sorted(unknown))}")
+    _refuse_unknown(settings, LlamaConfig)
     settings = {key: tuple(value) if isinstance(value, list) else value for key, value in settings.items()}
     return LlamaConfig(model=files["path"], **settings)
+
+
+def _strata_config(files, settings) -> StrataConfig:
+    _refuse_unknown(settings, StrataConfig)
+    return StrataConfig(files["path"], files["ngram"], files["prepared"], files["pack"], **settings)
+
+
+def _refuse_unknown(settings, config) -> None:
+    if unknown := settings.keys() - {f.name for f in fields(config)}:
+        raise ValueError(f"unknown settings: {', '.join(sorted(unknown))}")
 
 
 def run_suite(suite: Suite, engine, out_dir, log_dir, retry_failed=False, say=lambda text: None) -> None:
@@ -137,7 +147,7 @@ def _measure(model: Model, run: Run, engine, log_path) -> dict:
     try:
         _check_ram(model, run)
         result["free_ram_before_bytes"] = run.free_ram or free_ram()
-        with hold_ram(run.free_ram) if run.free_ram else nullcontext(), EngineProcess(result["command"], port, log_path, env) as process:
+        with hold_ram(run.free_ram) if run.free_ram else nullcontext(), _start(engine, result["command"], port, log_path, env) as process:
             result["load_seconds"] = process.load_seconds
             answer = _ask(process, SANITY_PROMPT, 200)
             if SANITY_ANSWER not in answer.text:
@@ -159,7 +169,7 @@ def _measure(model: Model, run: Run, engine, log_path) -> dict:
             }
         result["status"] = "ok"
     except EngineError as e:
-        result["error"] = str(e)
+        result["error"] = str(e).replace(str(Path.home()), "~")  # results are published
     if Path(log_path).exists():
         result["engine_log"] = engine.parse_log(Path(log_path).read_text(encoding="utf-8", errors="replace"))
     return result
@@ -173,12 +183,16 @@ def run_quality(suite: Suite, name: str, engine, n: int, log_dir) -> dict:
     _check_ram(suite.model, run)
     _stay_awake()
     port, rows = _free_port(), []
-    with EngineProcess(engine.command(run.config, port), port, Path(log_dir) / "quality.log", engine.env) as process:
+    with _start(engine, engine.command(run.config, port), port, Path(log_dir) / "quality.log", engine.env) as process:
         for question in make_questions(n):
             cool_down(82, 60)
             answer = _ask(process, question.prompt, 400)
             rows.append({**asdict(question), "reply": answer.text, "right": grade(answer.text, question.answer), "finish": answer.finish_reason})
     return {"name": name, "config": asdict(run.config), "engine_version": engine.version, **score(rows), "rows": rows}
+
+
+def _start(engine, command, port, log_path, env) -> EngineProcess:
+    return EngineProcess(command, port, log_path, env, cwd=getattr(engine, "cwd", None))
 
 
 def _check_ram(model: Model, run: Run) -> None:

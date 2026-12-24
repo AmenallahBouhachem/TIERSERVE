@@ -1,0 +1,29 @@
+# The two best llama.cpp setups again, in the same session as qwen4-strata.toml, so that the comparison is fair.
+
+[model]
+path = "$TIERSERVE_DATA/models/qwen4/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
+ngram = "$TIERSERVE_DATA/models/qwen4/Qwen4-35B-A3B-ngram-Q8_0.gguf"
+
+[base]
+context = 4096
+kv = "q8_0"
+threads = 6
+spare_ram_gb = 0.5
+allow_ssd = true
+moe_cache_cpu_share = 0.5
+
+[workload]
+kinds = ["chat", "code", "maths"]
+prompt_tokens = 200
+output_tokens = 96
+repetitions = 5
+
+[[run]]
+name = "llama.cpp, 1426 MiB cache"
+expert_layers_on_gpu = 0
+moe_cache_mib = 1426
+
+[[run]]
+name = "llama.cpp, 2 GPU layers, 1074 MiB cache"
+expert_layers_on_gpu = 2
+moe_cache_mib = 1074

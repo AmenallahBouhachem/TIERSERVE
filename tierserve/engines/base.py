@@ -37,8 +37,8 @@ def ensure_free_ram(needed: int, margin: int = RAM_MARGIN) -> None:
 class EngineProcess:
     """Use as a context manager so that the engine always stops."""
 
-    def __init__(self, command, port, log_path, env=None, ready_timeout=300):
-        self.command, self.port, self.log_path = command, port, Path(log_path)
+    def __init__(self, command, port, log_path, env=None, ready_timeout=300, cwd=None):
+        self.command, self.port, self.log_path, self.cwd = command, port, Path(log_path), cwd
         self.env, self.ready_timeout = env or {}, ready_timeout
         self.url = f"http://127.0.0.1:{port}"
         self.load_seconds = None
@@ -65,7 +65,7 @@ class EngineProcess:
         started = time.perf_counter()
         with open(self.log_path, "wb") as log:
             self._process = subprocess.Popen(
-                self.command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env={**os.environ, **self.env}, **options
+                self.command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env={**os.environ, **self.env}, cwd=self.cwd, **options
             )
         try:
             # engines are local and plain HTTP: loading certificates and proxies would only cost time
@@ -108,13 +108,15 @@ class EngineProcess:
                 child.kill()
 
     def usage(self) -> dict:
-        """Memory held, and bytes read from disk so far.
+        """Memory held by the engine and the programs it started, and bytes read from disk so far.
 
         The disk figure is for the whole PC: a model file that is mapped into memory is read by the
         system, and those reads do not show up in the engine's own counters.
         """
-        memory = psutil.Process(self._process.pid).memory_info()
-        return {"rss": memory.rss, "private": getattr(memory, "private", memory.rss), "disk_read": psutil.disk_io_counters().read_bytes}
+        main = psutil.Process(self._process.pid)
+        memory = [process.memory_info() for process in [main, *main.children(recursive=True)]]
+        private = sum(getattr(m, "private", m.rss) for m in memory)
+        return {"rss": sum(m.rss for m in memory), "private": private, "disk_read": psutil.disk_io_counters().read_bytes}
 
     def log(self) -> str:
         return self.log_path.read_text(encoding="utf-8", errors="replace")

@@ -1,0 +1,58 @@
+# Strata 0.2.41 (engine 0.1.93) on the same Qwen4-35B file, prompts and PC as llama.cpp.
+# Prepare the model once with `strata launch`. Then:
+#   tierserve bench benchmarks/qwen4-strata.toml --results results/engines
+#   tierserve bench benchmarks/qwen4-strata-llama.toml --results results/engines
+
+engine = "strata"
+
+[model]
+path = "$TIERSERVE_DATA/models/qwen4/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
+ngram = "$TIERSERVE_DATA/models/qwen4/Qwen4-35B-A3B-ngram-Q8_0.gguf"
+prepared = "qwen4-35b-a3b/prepared/GSQ-RCO-IQ2_S"
+pack = "qwen4-35b-a3b-gsq-rco-iq2_s"
+
+# Tuned for this 4 GB card: small prompt buffers, as many experts on the GPU as fit (850 is more than
+# there is room for), and the others copied to RAM. No drafting, as for llama.cpp.
+[base]
+context = 4096
+kv = "int8"
+prefill = 512
+vram_reserve_mib = 0
+expert_cache = "850"
+experts = "ram"
+headroom_gib = 0.5
+spare_ram_gb = 0.5
+allow_ssd = true
+
+[workload]
+kinds = ["chat", "code", "maths"]
+prompt_tokens = 200
+output_tokens = 96
+repetitions = 2
+
+[[run]]
+name = "Strata, tuned"
+workload = { repetitions = 5 }
+
+[[run]]
+name = "Strata, its default settings"
+prefill = 4096
+vram_reserve_mib = 512
+expert_cache = "auto"
+experts = "auto"
+headroom_gib = 8
+lookup = true
+
+[[run]]
+name = "Strata, tuned, drafting from repeated text"
+lookup = true
+
+# --- the same shortage of RAM that made llama.cpp fall from 23 to 8 tokens/s ---
+
+[[run]]
+name = "Strata, tuned, with 10.7 GB free"
+free_ram_gb = 10.7
+
+[[run]]
+name = "Strata, tuned, with 9.7 GB free"
+free_ram_gb = 9.7

@@ -55,14 +55,16 @@ def bench(args) -> None:
     from tierserve.bench.runner import load_suite, run_suite
 
     logs = Path(os.environ["TIERSERVE_DATA"]) / "logs"
-    run_suite(load_suite(args.suite), _engine(args.engine), args.results, logs, args.retry_failed, say=lambda text: print(text, flush=True))
+    suite = load_suite(args.suite)
+    run_suite(suite, _engine(args.engine, suite.engine), args.results, logs, args.retry_failed, say=lambda text: print(text, flush=True))
     report(args)
 
 
 def quality(args) -> None:
     from tierserve.bench.runner import load_suite, run_quality
 
-    found = run_quality(load_suite(args.suite), args.run_name, _engine(args.engine), args.questions, Path(os.environ["TIERSERVE_DATA"]) / "logs")
+    suite = load_suite(args.suite)
+    found = run_quality(suite, args.run_name, _engine(args.engine, suite.engine), args.questions, Path(os.environ["TIERSERVE_DATA"]) / "logs")
     Path(args.out).write_text(json.dumps(found, indent=1), encoding="utf-8")
     print(f"{found['right']} of {found['questions']} right", {kind: f"{share:.0%}" for kind, share in found["by_kind"].items()})
 
@@ -83,9 +85,12 @@ def check(args) -> None:
         Path(args.plot).write_text(prediction_chart(found, args.limit / 100), encoding="utf-8", newline="\n")
 
 
-def _engine(folder):
+def _engine(folder, name):
     from tierserve.engines.llamacpp import LlamaCpp
+    from tierserve.engines.strata import Strata
 
+    if name == "strata":
+        return Strata(folder or Path(os.environ["TIERSERVE_DATA"]) / "strata")
     engines = Path(os.environ["TIERSERVE_DATA"]) / "engines"
     return LlamaCpp(folder or _newest(engines, "llama-*"), *sorted(engines.glob("cudart-*")))
 
