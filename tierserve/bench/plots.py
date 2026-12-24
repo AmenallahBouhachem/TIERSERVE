@@ -22,7 +22,7 @@ def prediction_chart(rows: list[dict], tolerance=0.2) -> str:
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {bottom + 48}" width="{WIDTH}" font-family="system-ui, Segoe UI, sans-serif" font-size="13">',
         f'<rect width="{WIDTH}" height="{bottom + 48}" fill="{SURFACE}"/>',
-        _text(16, 28, "Speed predicted before the download, and speed measured", size=17, weight=600),
+        _text(16, 28, "Speed predicted beforehand, and speed measured", size=17, weight=600),
         *_legend(tolerance),
         _text(WIDTH - 16, 58, "Error", MUTED, anchor="end"),
     ]

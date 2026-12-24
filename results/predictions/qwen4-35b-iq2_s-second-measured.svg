@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 368" width="860" font-family="system-ui, Segoe UI, sans-serif" font-size="13">
+<rect width="860" height="368" fill="#ffffff"/>
+<text x="16" y="28" fill="#191919" font-size="17" font-weight="600" text-anchor="start">Speed predicted beforehand, and speed measured</text>
+<circle cx="24" cy="54" r="5" fill="#257de0"/>
+<text x="36" y="58" fill="#666666" font-size="13" font-weight="400" text-anchor="start">measured</text>
+<line x1="116" x2="116" y1="45" y2="63" stroke="#191919" stroke-width="2"/>
+<text x="125" y="58" fill="#666666" font-size="13" font-weight="400" text-anchor="start">predicted</text>
+<rect x="202" y="48" width="26" height="12" rx="4" fill="#d6d6d6"/>
+<text x="236" y="58" fill="#666666" font-size="13" font-weight="400" text-anchor="start">counts as right (error up to 10%)</text>
+<text x="844" y="58" fill="#666666" font-size="13" font-weight="400" text-anchor="end">Error</text>
+<line x1="385.0" x2="385.0" y1="78" y2="320" stroke="#e4e4e4"/>
+<text x="385.0" y="338" fill="#666666" font-size="13" font-weight="400" text-anchor="middle">15</text>
+<line x1="516.7" x2="516.7" y1="78" y2="320" stroke="#e4e4e4"/>
+<text x="516.7" y="338" fill="#666666" font-size="13" font-weight="400" text-anchor="middle">20</text>
+<line x1="648.3" x2="648.3" y1="78" y2="320" stroke="#e4e4e4"/>
+<text x="648.3" y="338" fill="#666666" font-size="13" font-weight="400" text-anchor="middle">25</text>
+<line x1="780.0" x2="780.0" y1="78" y2="320" stroke="#e4e4e4"/>
+<text x="780.0" y="338" fill="#666666" font-size="13" font-weight="400" text-anchor="middle">30</text>
+<text x="582.5" y="358" fill="#666666" font-size="13" font-weight="400" text-anchor="middle">tokens per second (higher is faster)</text>
+<text x="16" y="103" fill="#191919" font-size="13" font-weight="600" text-anchor="start">2 GPU layers, 1074 MiB cache, CPU does half the misses</text>
+<rect data-name="2 GPU layers, 1074 MiB cache, CPU does half the misses" x="568.1" y="92" width="128.5" height="12" rx="4" fill="#d6d6d6"/>
+<line data-name="2 GPU layers, 1074 MiB cache, CPU does half the misses" x1="626.0" x2="626.0" y1="88" y2="108" stroke="#191919" stroke-width="2"/>
+<circle data-name="2 GPU layers, 1074 MiB cache, CPU does half the misses" cx="649.6" cy="98" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="844" y="103" fill="#191919" font-size="13" font-weight="600" text-anchor="end">-3.6%</text>
+<text x="16" y="141" fill="#191919" font-size="13" font-weight="400" text-anchor="start">6 GPU layers, 306 MiB cache, CPU does half the misses</text>
+<rect data-name="6 GPU layers, 306 MiB cache, CPU does half the misses" x="547.4" y="130" width="123.9" height="12" rx="4" fill="#d6d6d6"/>
+<line data-name="6 GPU layers, 306 MiB cache, CPU does half the misses" x1="603.2" x2="603.2" y1="126" y2="146" stroke="#191919" stroke-width="2"/>
+<circle data-name="6 GPU layers, 306 MiB cache, CPU does half the misses" cx="542.5" cy="136" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="844" y="141" fill="#191919" font-size="13" font-weight="400" text-anchor="end">+11.0%</text>
+<text x="16" y="179" fill="#191919" font-size="13" font-weight="400" text-anchor="start">5 GPU layers, 472 MiB cache</text>
+<rect data-name="5 GPU layers, 472 MiB cache" x="491.6" y="168" width="111.4" height="12" rx="4" fill="#d6d6d6"/>
+<line data-name="5 GPU layers, 472 MiB cache" x1="541.7" x2="541.7" y1="164" y2="184" stroke="#191919" stroke-width="2"/>
+<circle data-name="5 GPU layers, 472 MiB cache" cx="565.4" cy="174" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="844" y="179" fill="#191919" font-size="13" font-weight="400" text-anchor="end">-4.1%</text>
+<text x="16" y="217" fill="#191919" font-size="13" font-weight="400" text-anchor="start">4 GPU layers, 654 MiB cache, CPU does half the misses</text>
+<rect data-name="4 GPU layers, 654 MiB cache, CPU does half the misses" x="561.1" y="206" width="127.0" height="12" rx="4" fill="#d6d6d6"/>
+<line data-name="4 GPU layers, 654 MiB cache, CPU does half the misses" x1="618.2" x2="618.2" y1="202" y2="222" stroke="#191919" stroke-width="2"/>
+<circle data-name="4 GPU layers, 654 MiB cache, CPU does half the misses" cx="606.0" cy="212" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="844" y="217" fill="#191919" font-size="13" font-weight="400" text-anchor="end">+2.0%</text>
+<text x="16" y="255" fill="#191919" font-size="13" font-weight="400" text-anchor="start">2 GPU layers, 1074 MiB cache</text>
+<rect data-name="2 GPU layers, 1074 MiB cache" x="528.7" y="244" width="119.7" height="12" rx="4" fill="#d6d6d6"/>
+<line data-name="2 GPU layers, 1074 MiB cache" x1="582.6" x2="582.6" y1="240" y2="260" stroke="#191919" stroke-width="2"/>
+<circle data-name="2 GPU layers, 1074 MiB cache" cx="627.4" cy="250" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="844" y="255" fill="#191919" font-size="13" font-weight="400" text-anchor="end">-7.0%</text>
+<text x="16" y="293" fill="#191919" font-size="13" font-weight="400" text-anchor="start">1426 MiB cache, CPU does half the misses</text>
+<rect data-name="1426 MiB cache, CPU does half the misses" x="560.8" y="282" width="126.8" height="12" rx="4" fill="#d6d6d6"/>
+<line data-name="1426 MiB cache, CPU does half the misses" x1="617.9" x2="617.9" y1="278" y2="298" stroke="#191919" stroke-width="2"/>
+<circle data-name="1426 MiB cache, CPU does half the misses" cx="659.1" cy="288" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="844" y="293" fill="#191919" font-size="13" font-weight="400" text-anchor="end">-6.2%</text>
+</svg>

@@ -80,7 +80,7 @@ def check(args) -> None:
     if args.plot:
         from tierserve.bench.plots import prediction_chart
 
-        Path(args.plot).write_text(prediction_chart(found), encoding="utf-8", newline="\n")
+        Path(args.plot).write_text(prediction_chart(found, args.limit / 100), encoding="utf-8", newline="\n")
 
 
 def _engine(folder):
@@ -221,6 +221,7 @@ def main(argv=None) -> int:
     p.add_argument("prediction")
     p.add_argument("--results", default="results/raw")
     p.add_argument("--plot", help="also draw the comparison, as an SVG file")
+    p.add_argument("--limit", type=float, default=20, help="largest error that counts as right in the plot, in %%")
     p.set_defaults(run=check)
 
     p = commands.add_parser("report", help="print the results table")

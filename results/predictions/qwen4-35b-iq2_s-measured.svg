@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 368" width="860" font-family="system-ui, Segoe UI, sans-serif" font-size="13">
 <rect width="860" height="368" fill="#ffffff"/>
-<text x="16" y="28" fill="#191919" font-size="17" font-weight="600" text-anchor="start">Speed predicted before the download, and speed measured</text>
+<text x="16" y="28" fill="#191919" font-size="17" font-weight="600" text-anchor="start">Speed predicted beforehand, and speed measured</text>
 <circle cx="24" cy="54" r="5" fill="#257de0"/>
 <text x="36" y="58" fill="#666666" font-size="13" font-weight="400" text-anchor="start">measured</text>
 <line x1="116" x2="116" y1="45" y2="63" stroke="#191919" stroke-width="2"/>
